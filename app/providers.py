@@ -226,7 +226,11 @@ async def _ollama_chat_once(key, model, ollama_messages, tools=None, temperature
 async def ollama_chat(model, messages, tools=None, temperature=None, max_tokens=None):
     """Chat with Ollama using the key ring (rotates + failover)."""
     if keyring.count == 0:
-        raise ProviderError("OLLAMA_API_KEYS is not configured on the server")
+        raise ProviderError(
+            "OLLAMA_API_KEYS is not configured on the server. "
+            "Add it in Railway: Settings -> Variables -> New Variable -> "
+            "OLLAMA_API_KEYS = key1,key2,key3 (keys from ollama.com/settings/keys), then redeploy."
+        )
     ollama_messages = to_ollama_messages(messages)
     attempts = max(keyring.count, 1)
     last_err = None
