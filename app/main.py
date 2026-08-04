@@ -71,6 +71,19 @@ async def health():
     return {"status": "ok", "time": int(time.time()), "sandbox": tools.sandbox_summary()}
 
 
+@app.get("/envcheck")
+async def envcheck():
+    present = sorted(
+        name for name in os.environ if not name.upper().startswith(("PATH", "PYTHON", "HOME", "HOST", "TERM", "SHLVL", "PWD", "LANG", "LC_"))
+    )
+    return {
+        "has_ollama_keys": bool(os.environ.get("OLLAMA_API_KEYS")),
+        "has_groq": bool(os.environ.get("GROQ_API_KEY")),
+        "has_google": bool(os.environ.get("GOOGLE_API_KEY") and os.environ.get("GOOGLE_CSE_ID")),
+        "env_var_names": present,
+    }
+
+
 @app.get("/", response_class=HTMLResponse)
 async def index():
     return HTMLResponse(
