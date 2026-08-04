@@ -73,14 +73,31 @@ async def health():
 
 @app.get("/envcheck")
 async def envcheck():
-    present = sorted(
-        name for name in os.environ if not name.upper().startswith(("PATH", "PYTHON", "HOME", "HOST", "TERM", "SHLVL", "PWD", "LANG", "LC_"))
-    )
+    meta = {
+        name: os.environ.get(name)
+        for name in (
+            "RAILWAY_PROJECT_ID",
+            "RAILWAY_PROJECT_NAME",
+            "RAILWAY_SERVICE_ID",
+            "RAILWAY_SERVICE_NAME",
+            "RAILWAY_ENVIRONMENT",
+            "RAILWAY_ENVIRONMENT_NAME",
+            "RAILWAY_GIT_REPO_OWNER",
+            "RAILWAY_GIT_REPO_NAME",
+            "RAILWAY_GIT_BRANCH",
+            "RAILWAY_GIT_COMMIT_SHA",
+            "RAILWAY_PRIVATE_DOMAIN",
+        )
+        if os.environ.get(name)
+    }
     return {
         "has_ollama_keys": bool(os.environ.get("OLLAMA_API_KEYS")),
         "has_groq": bool(os.environ.get("GROQ_API_KEY")),
         "has_google": bool(os.environ.get("GOOGLE_API_KEY") and os.environ.get("GOOGLE_CSE_ID")),
-        "env_var_names": present,
+        "railway_meta": meta,
+        "env_var_names": sorted(
+            name for name in os.environ if not name.upper().startswith(("PATH", "PYTHON", "HOME", "HOST", "TERM", "SHLVL", "PWD", "LANG", "LC_"))
+        ),
     }
 
 
