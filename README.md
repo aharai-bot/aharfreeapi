@@ -10,6 +10,31 @@ Chat · Streaming · Tool calling · Vision · Audio transcription · Terminal s
 
 ---
 
+## 🌐 Live endpoint (no API key required)
+
+**Base URL:** `https://api.aharbot.qzz.io/v1`
+
+Try it right now:
+
+```bash
+curl https://api.aharbot.qzz.io/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"model":"ahari-fast","messages":[{"role":"user","content":"Hello!"}]}'
+```
+
+| Check | Endpoint |
+|---|---|
+| Health | `GET https://api.aharbot.qzz.io/health` |
+| Models | `GET https://api.aharbot.qzz.io/v1/models` |
+| Status | `GET https://api.aharbot.qzz.io/v1/status` |
+| Chat | `POST https://api.aharbot.qzz.io/v1/chat/completions` |
+| Agent | `POST https://api.aharbot.qzz.io/v1/agent/run` |
+| Audio | `POST https://api.aharbot.qzz.io/v1/audio/transcriptions` |
+
+> All examples below use the live endpoint — you can copy-paste them as-is.
+
+---
+
 </div>
 
 ## ✨ Features
@@ -35,7 +60,7 @@ Chat · Streaming · Tool calling · Vision · Audio transcription · Terminal s
 2. Go to [railway.app](https://railway.app) → **New Project** → **Deploy from GitHub repo**.
 3. Railway auto-detects the `Dockerfile` + `railway.toml` and builds it.
 4. Open **Settings → Variables** and add your keys (see below) — never put them in the repo.
-5. Click deploy, wait for the build, then use the generated domain (e.g. `https://your-app.up.railway.app`).
+5. Click deploy, wait for the build, then use your generated domain (the live demo instance runs at `https://api.aharbot.qzz.io`).
 
 ### Environment variables (set in Railway)
 
@@ -96,7 +121,7 @@ uvicorn app.main:app --port 8000
 ### curl — streaming chat
 
 ```bash
-curl https://your-app.up.railway.app/v1/chat/completions \
+curl https://api.aharbot.qzz.io/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
     "model": "ahari",
@@ -110,7 +135,7 @@ curl https://your-app.up.railway.app/v1/chat/completions \
 ### curl — tool calling
 
 ```bash
-curl https://your-app.up.railway.app/v1/chat/completions \
+curl https://api.aharbot.qzz.io/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
     "model": "ahari",
@@ -135,7 +160,7 @@ curl https://your-app.up.railway.app/v1/chat/completions \
 ```python
 from openai import OpenAI
 
-client = OpenAI(base_url="https://your-app.up.railway.app/v1", api_key="unused")
+client = OpenAI(base_url="https://api.aharbot.qzz.io/v1", api_key="unused")
 
 stream = client.chat.completions.create(
     model="ahari",
@@ -152,7 +177,7 @@ for chunk in stream:
 import OpenAI from "openai";
 
 const client = new OpenAI({
-  baseURL: "https://your-app.up.railway.app/v1",
+  baseURL: "https://api.aharbot.qzz.io/v1",
   apiKey: "unused",
 });
 
@@ -171,7 +196,7 @@ for await (const chunk of stream) {
 ```java
 // Add dependency: com.openai:openai-java (or use OkHttp directly)
 OpenAIClient client = OpenAIClient.builder()
-    .baseUrl("https://your-app.up.railway.app/v1")
+    .baseUrl("https://api.aharbot.qzz.io/v1")
     .apiKey("unused")
     .build();
 
@@ -200,7 +225,7 @@ payload, _ := json.Marshal(map[string]any{
     "model": "ahari",
     "messages": []map[string]string{{"role": "user", "content": "Say hi!"}},
 })
-req, _ := http.NewRequest("POST", "https://your-app.up.railway.app/v1/chat/completions", bytes.NewReader(payload))
+req, _ := http.NewRequest("POST", "https://api.aharbot.qzz.io/v1/chat/completions", bytes.NewReader(payload))
 req.Header.Set("Content-Type", "application/json")
 resp, err := http.DefaultClient.Do(req)
 // ... read resp.Body into {"choices":[{"message":{"content": ...}}]}
@@ -209,7 +234,7 @@ resp, err := http.DefaultClient.Do(req)
 ### Browser JS (fetch)
 
 ```js
-const res = await fetch("https://your-app.up.railway.app/v1/chat/completions", {
+const res = await fetch("https://api.aharbot.qzz.io/v1/chat/completions", {
   method: "POST",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify({
@@ -232,7 +257,7 @@ The same Minimax model handles images — send a base64 data URI or a public ima
 import base64
 from openai import OpenAI
 
-client = OpenAI(base_url="https://your-app.up.railway.app/v1", api_key="unused")
+client = OpenAI(base_url="https://api.aharbot.qzz.io/v1", api_key="unused")
 b64 = base64.b64encode(open("cat.png", "rb").read()).decode()
 
 resp = client.chat.completions.create(
@@ -255,7 +280,7 @@ print(resp.choices[0].message.content)
 ## 🎙️ Audio transcription
 
 ```bash
-curl https://your-app.up.railway.app/v1/audio/transcriptions \
+curl https://api.aharbot.qzz.io/v1/audio/transcriptions \
   -F "file=@meeting.m4a" \
   -F "model=whisper-large-v3-turbo"
 # => {"text": "..."}
@@ -264,7 +289,7 @@ curl https://your-app.up.railway.app/v1/audio/transcriptions \
 ```python
 from openai import OpenAI
 
-client = OpenAI(base_url="https://your-app.up.railway.app/v1", api_key="unused")
+client = OpenAI(base_url="https://api.aharbot.qzz.io/v1", api_key="unused")
 with open("meeting.m4a", "rb") as f:
     result = client.audio.transcriptions.create(model="whisper-large-v3-turbo", file=f)
 print(result.text)
@@ -279,7 +304,7 @@ print(result.text)
 ### curl
 
 ```bash
-curl https://your-app.up.railway.app/v1/agent/run \
+curl https://api.aharbot.qzz.io/v1/agent/run \
   -H "Content-Type: application/json" \
   -d '{
     "messages": [{"role": "user", "content": "Build a tiny HTML page, put a countdown timer in it, then give me the link to download it"}]
@@ -303,7 +328,7 @@ Set `"stream": false` to get a single JSON response instead.
 |---|---|
 | `terminal` | Run any shell command in the sandbox (with timeout, output returned to the model) |
 | `write_file` / `read_file` / `list_files` | Work with files inside `/app/sandbox` |
-| `serve_file` | Creates a public link like `https://your-app.up.railway.app/files/hello.py` |
+| `serve_file` | Creates a public link like `https://api.aharbot.qzz.io/files/hello.py` |
 | `web_search` | Google Custom Search (needs `GOOGLE_API_KEY` + `GOOGLE_CSE_ID`) |
 
 Example request in Python:
@@ -311,7 +336,7 @@ Example request in Python:
 ```python
 import json, requests
 
-r = requests.post("https://your-app.up.railway.app/v1/agent/run", json={
+r = requests.post("https://api.aharbot.qzz.io/v1/agent/run", json={
     "messages": [{"role": "user", "content":
         "Create a python script that prints the first 10 Fibonacci numbers, run it, and give me the download link"}],
 }, stream=True)
