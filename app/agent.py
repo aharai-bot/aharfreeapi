@@ -54,7 +54,7 @@ async def _run_model_once(model, messages, max_tokens=4096):
         gen = providers.groq_chat(model[5:], messages, tools=tools.AGENT_TOOLS, temperature=0.3, max_tokens=max_tokens)
     else:
         gen = providers.ollama_chat(
-            model[6:] if model.startswith("ollama:") else model,
+            model.split(":", 1)[1] if model.startswith("ollama:") else model,
             messages,
             tools=tools.AGENT_TOOLS,
             temperature=0.3,
