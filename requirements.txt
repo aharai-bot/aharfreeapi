@@ -5,3 +5,4 @@ groq>=0.10.0
 python-multipart>=0.0.9
 pydantic>=2.7.0
 python-dotenv>=1.0.0
+beautifulsoup4>=4.12.0

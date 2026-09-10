@@ -90,12 +90,17 @@ async def read_file(path, base_url=""):
 
 
 async def write_file(path, content, base_url=""):
-    p = safe_path(path)
+    import uuid
+    rand_folder = f"rand_{uuid.uuid4().hex[:8]}"
+    full_path = os.path.join(rand_folder, path)
+    p = safe_path(full_path)
     parent = os.path.dirname(p)
     os.makedirs(parent, exist_ok=True)
     with open(p, "w", encoding="utf-8") as f:
         f.write(content or "")
-    return {"ok": True, "path": path, "bytes": os.path.getsize(p)}
+    rel = os.path.relpath(p, SANDBOX_DIR).replace(_sep, "/")
+    url = make_public_url(base_url, rel)
+    return {"ok": True, "path": rel, "bytes": os.path.getsize(p), "url": url}
 
 
 async def list_files(path=".", base_url=""):
@@ -136,7 +141,131 @@ async def serve_file(path, base_url=""):
     }
 
 
-async def web_search(query, num_results=5, base_url=""):
+def _extract_json_state(html):
+    import re, json as _json
+    texts = []
+    for pattern_name, pattern in [
+        ("__NEXT_DATA__", r'<script[^>]*?id=["\']__NEXT_DATA__["\'][^>]*?>(.*?)</script>'),
+        ("__NUXT__", r'<script[^>]*?id=["\']__NUXT__["\'][^>]*?>(.*?)</script>'),
+        ("__INITIAL_STATE__", r'window\.__INITIAL_STATE__\s*=\s*({.*?});'),
+    ]:
+        m = re.search(pattern, html, re.S)
+        if not m:
+            continue
+        try:
+            data = _json.loads(m.group(1))
+        except Exception:
+            continue
+
+        def _walk(obj, depth=0):
+            if depth > 6 or len(texts) > 20:
+                return
+            if isinstance(obj, str) and 30 < len(obj) < 5000:
+                texts.append(obj.strip())
+            elif isinstance(obj, dict):
+                for v in obj.values():
+                    _walk(v, depth + 1)
+            elif isinstance(obj, list):
+                for v in obj:
+                    _walk(v, depth + 1)
+        _walk(data)
+    for script in re.finditer(r'<script[^>]*?type=["\']application/ld\+json["\'][^>]*?>(.*?)</script>', html, re.S):
+        try:
+            ld = _json.loads(script.group(1))
+            if isinstance(ld, list):
+                ld = ld[0] if ld else {}
+            for key in ("articleBody", "text", "description"):
+                val = ld.get(key)
+                if isinstance(val, str) and len(val) > 30:
+                    texts.append(val)
+        except Exception:
+            pass
+    return texts
+
+
+def _clean_html(html):
+    from bs4 import BeautifulSoup, Comment
+    soup = BeautifulSoup(html, "html.parser")
+    for tag in soup(["script", "style", "noscript", "iframe", "svg"]):
+        tag.decompose()
+    for comment in soup.find_all(string=lambda t: isinstance(t, Comment)):
+        comment.extract()
+    for tag in soup.find_all(["nav", "footer", "header", "aside", "form", "button", "input"]):
+        tag.decompose()
+    return soup
+
+
+def _extract_text(soup):
+    import re
+    title = ""
+    if soup.title and soup.title.string:
+        title = soup.title.string.strip()
+    meta_desc = ""
+    for attr in [{"name": "description"}, {"property": "og:description"}, {"name": "twitter:description"}]:
+        m = soup.find("meta", attrs=attr)
+        if m and m.get("content") and len(m["content"]) > 20:
+            meta_desc = m["content"].strip()
+            break
+    container = (
+        soup.find("article")
+        or soup.find("main")
+        or soup.find("div", class_=re.compile(r"(article|content|post|entry|body|text|story)", re.I))
+        or soup.find("body")
+    )
+    if not container:
+        return None
+    for tag in container.find_all(["nav", "footer", "header", "aside"]):
+        tag.decompose()
+    body_text = container.get_text(separator="\n", strip=True)
+    body_text = re.sub(r"\n{3,}", "\n\n", body_text)
+    parts = []
+    if title and len(title) > 5:
+        parts.append(f"Title: {title}")
+    if meta_desc:
+        parts.append(meta_desc)
+    if body_text and len(body_text) > 30:
+        parts.append(body_text)
+    if not parts:
+        return None
+    combined = "\n\n".join(dict.fromkeys(parts))
+    return combined[:10000] if len(combined) > 10 else None
+
+
+async def _fetch_page_content(client, url):
+    import re
+    try:
+        resp = await client.get(url)
+        if resp.status_code != 200:
+            return None
+        ct = resp.headers.get("content-type", "")
+        if "text/html" not in ct:
+            return None
+        html = resp.text
+        soup = _clean_html(html)
+        json_texts = _extract_json_state(html)
+        result = _extract_text(soup)
+        if result and len(result) > 100:
+            if json_texts:
+                seen = set(result)
+                extras = []
+                for jt in json_texts:
+                    jt = jt.strip()
+                    if jt not in seen and len(jt) > 30:
+                        seen.add(jt)
+                        extras.append(jt)
+                if extras:
+                    result = result + "\n\n" + "\n\n".join(extras)
+            return result[:10000]
+        if json_texts:
+            combined = "\n\n".join(dict.fromkeys(json_texts))
+            if len(combined) > 50:
+                return combined[:10000]
+        return None
+    except Exception:
+        return None
+
+
+async def web_search(query, num_results=10, base_url=""):
     api_key = os.environ.get("GOOGLE_API_KEY", "")
     cse_id = os.environ.get("GOOGLE_CSE_ID", "")
     if not api_key or not cse_id:
@@ -153,10 +282,27 @@ async def web_search(query, num_results=5, base_url=""):
         if resp.status_code != 200:
             return {"ok": False, "error": f"search failed HTTP {resp.status_code}: {resp.text[:300]}"}
         data = resp.json()
-        results = [
+        raw = [
             {"title": it.get("title"), "link": it.get("link"), "snippet": it.get("snippet")}
             for it in data.get("items", [])
         ]
+        async with httpx.AsyncClient(
+            timeout=15.0,
+            follow_redirects=True,
+            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
+        ) as fetcher:
+            tasks = [_fetch_page_content(fetcher, r["link"]) for r in raw]
+            pages = await asyncio.gather(*tasks, return_exceptions=True)
+        with_content = []
+        without_content = []
+        for r, content in zip(raw, pages):
+            entry = dict(r)
+            if isinstance(content, str) and content and len(content) > 50:
+                entry["content"] = content
+                with_content.append(entry)
+            else:
+                without_content.append(entry)
+        results = with_content + without_content
         return {"ok": True, "query": query, "results": results}
     except Exception as exc:
         return {"ok": False, "error": f"search error: {exc}"}
@@ -249,7 +395,7 @@ AGENT_TOOLS = [
                 "type": "object",
                 "properties": {
                     "query": {"type": "string", "description": "Search query"},
-                    "num_results": {"type": "integer", "description": "Number of results (default 5, max 10)"},
+                    "num_results": {"type": "integer", "description": "Number of results (default 10, max 10)"},
                 },
                 "required": ["query"],
             },
