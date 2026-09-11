@@ -106,7 +106,8 @@ async def index():
     return HTMLResponse(
         """<!doctype html><html><head><meta charset="utf-8"><title>AharAPI</title>
 <style>body{font-family:system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 16px;color:#e8e8e8;background:#0d1117}
-h1{color:#58a6ff}code{background:#21262d;padding:2px 6px;border-radius:4px}a{color:#58a6ff}pre{background:#161b22;padding:12px;border-radius:8px;overflow-x:auto}</style></head>
+h1{color:#58a6ff}code{background:#21262d;padding:2px 6px;border-radius:4px}a{color:#58a6ff}pre{background:#161b22;padding:12px;border-radius:8px;overflow-x:auto}
+footer{margin-top:32px;padding-top:16px;border-top:1px solid #30363d;color:#8b949e;font-size:0.9em}</style></head>
 <body><h1>⚡ AharAPI — Free Universal AI API</h1>
 <p>OpenAI-compatible. No API key needed. Free for everyone.</p>
 <h2>Endpoints</h2>
@@ -123,6 +124,7 @@ h1{color:#58a6ff}code{background:#21262d;padding:2px 6px;border-radius:4px}a{col
   -H "Content-Type: application/json" \\
   -d '{"model":"ahari-fast","messages":[{"role":"user","content":"Hello!"}]}'</pre>
 <p>Full docs: <a href="https://github.com/ahari/aharapi">GitHub README</a></p>
+<footer>Powered by © 2026 <a href="https://izzidevelopers.qzz.io/">Izzi Developers</a></footer>
 </body></html>""".replace("{BASE}", os.environ.get("RAILWAY_PUBLIC_DOMAIN", "https://your-app.up.railway.app") if os.environ.get("RAILWAY_PUBLIC_DOMAIN") else ""),
     )
 
