@@ -123,7 +123,7 @@ footer{margin-top:32px;padding-top:16px;border-top:1px solid #30363d;color:#8b94
 <pre>curl {BASE}/v1/chat/completions \\
   -H "Content-Type: application/json" \\
   -d '{"model":"ahari-fast","messages":[{"role":"user","content":"Hello!"}]}'</pre>
-<p>Full docs: <a href="https://github.com/ahari/aharapi">GitHub README</a></p>
+<p>Full docs: <a href="https://docs.aharbot.qzz.io">READ THE DOCS</a></p>
 <footer>Powered by © 2026 <a href="https://izzidevelopers.qzz.io/">Izzi Developers</a></footer>
 </body></html>""".replace("{BASE}", os.environ.get("RAILWAY_PUBLIC_DOMAIN", "https://your-app.up.railway.app") if os.environ.get("RAILWAY_PUBLIC_DOMAIN") else ""),
     )
