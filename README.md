@@ -1,4 +1,4 @@
-﻿<div align="center">
+<div align="center">
 
 # ⚡ AharAPI — Free Universal AI API
 
@@ -6,7 +6,7 @@
 
 Chat · Streaming · Tool calling · Vision · Audio transcription · Terminal sandbox agent
 
-**One model everywhere: Minimax `minimax-m3:cloud` (rotated Ollama keys)**
+**Powered by OpenRouter free models (rotated API keys)**
 
 ---
 
@@ -39,14 +39,14 @@ curl https://api.aharbot.qzz.io/v1/chat/completions \
 
 ## ✨ Features
 
-- **One Minimax model for everything** — chat, vision and tool calling all run on `minimax-m3:cloud` via Ollama cloud. No provider juggling.
+- **Free OpenRouter models** — chat, vision and tool calling run on OpenRouter's free models. Default is `openrouter/free` (OpenRouter picks an available free model per request); pin any specific free model with `DEFAULT_MODEL`.
 - **OpenAI-compatible API** — works with every language and library that speaks OpenAI's protocol: Python `openai`, curl, Node.js, Java, Go, Rust, PHP, JS fetch... no special SDK needed.
 - **100% free & keyless** for end users — all real API keys live only inside your Railway environment variables.
-- **Rotating Ollama cloud keys** — `OLLAMA_API_KEYS` are used round-robin (key1 → key2 → … → keyN → key1). If a key hits quota/rate limits or errors, the service automatically fails over to the next healthy key, and dead keys get a short cooldown.
-- **Blazing fast streaming (SSE)** — realtime token-by-token output over `text/event-stream`, ready for chatbots and agent UIs. Minimax thinking blocks are streamed as `reasoning_content`.
-- **Tool calling** — Minimax handles OpenAI-style `tools` natively, so you can plug your own functions.
+- **Rotating OpenRouter keys** — `OPENROUTER_API_KEYS` are used round-robin (key1 → key2 → … → keyN → key1). If a key is rejected, out of credit or rate-limited (401/402/403/429), or OpenRouter errors, the service fails over to the next healthy key, and dead keys get a short cooldown.
+- **Blazing fast streaming (SSE)** — realtime token-by-token output over `text/event-stream`, ready for chatbots and agent UIs. Reasoning/thinking tokens are streamed as `reasoning_content`.
+- **Tool calling** — OpenAI-style `tools` pass straight through to OpenRouter, so you can plug your own functions (pick a free model that supports tools).
 - **Autonomous agent with a terminal sandbox** — the AI can run real shell commands, create/edit/list files, run servers and scripts, and give the user **public download links** to generated files (`/files/...`).
-- **Vision** — send images (base64 data URI or public URL) in chat messages; same Minimax model understands them.
+- **Vision** — send images (base64 data URI or public URL) in chat messages; requests with images are auto-routed to a free vision-capable model.
 - **Audio transcription** — Groq Whisper (`whisper-large-v3-turbo`) speech-to-text (the only part using Groq).
 - **Web search tool** — the agent can search the web via Google Custom Search.
 - **CORS open** — works directly from browser JavaScript.
@@ -66,14 +66,17 @@ curl https://api.aharbot.qzz.io/v1/chat/completions \
 
 | Variable | Required | Description |
 |---|---|---|
-| `OLLAMA_API_KEYS` | ✅ | Comma-separated Ollama cloud keys. Rotated automatically: key1, key2, ... keyN, then loops back to key1. Failover skips dead keys. Powers **all chat + vision + tool calling** via Minimax. |
+| `OPENROUTER_API_KEYS` | ✅ | Comma-separated OpenRouter keys (`sk-or-v1-...`, from [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys)). Rotated automatically: key1, key2, ... keyN, then loops back to key1. Failover skips dead keys. A single `OPENROUTER_API_KEY` also works. |
 | `GROQ_API_KEY` | ⚠️ | Only needed for **audio transcription** (Whisper). Not required for chat/vision. |
 | `GOOGLE_API_KEY` | ❌ | Needed only for the agent's `web_search` tool. |
 | `GOOGLE_CSE_ID` | ❌ | Needed only for the agent's `web_search` tool. |
-| `OLLAMA_HOST` | ❌ | Default `https://ollama.com` |
-| `DEFAULT_OLLAMA_MODEL` | ❌ | Default `minimax-m3:cloud` — the single model used for chat, vision and tool calling |
+| `DEFAULT_MODEL` | ❌ | Default `openrouter/free`. Set to a specific free model id (e.g. `meta-llama/llama-3.3-70b-instruct:free`) to pin it. |
+| `VISION_MODEL` | ❌ | Free vision model used for image requests. If empty, the first free vision model on OpenRouter is auto-picked. |
 | `GROQ_WHISPER_MODEL` | ❌ | Default `whisper-large-v3-turbo` |
-| `AGENT_MODEL` | ❌ | Default `ollama:minimax-m3:cloud` |
+| `AGENT_MODEL` | ❌ | Default `ahari`. Any alias or free model id; must support tool calling. |
+| `FALLBACK_MODELS` | ❌ | Comma-separated backup model ids OpenRouter tries if the main model fails. |
+| `ALLOW_PAID_MODELS` | ❌ | Default off. **Keep it off** on a public keyless API, otherwise anyone can spend your credits on paid models. |
+| `KEY_COOLDOWN_SECONDS` | ❌ | Default `30` — how long a failing key is skipped. |
 | `MAX_AGENT_STEPS` | ❌ | Default `12` |
 | `RATE_LIMIT_PER_MIN` | ❌ | Per-IP limit, default `120`; `0` disables |
 | `SANDBOX_DIR` | ❌ | Default `/app/sandbox` |
@@ -108,11 +111,11 @@ uvicorn app.main:app --port 8000
 
 | Model name | Backend |
 |---|---|
-| `ahari` (default) | **Minimax** `minimax-m3:cloud` via Ollama cloud (rotated keys) — chat, vision, tool calling |
-| `ahari-vision` | Same Minimax model (alias kept for clarity) |
-| `ollama/<model>` | Any Ollama model directly |
+| `ahari` (default) | `DEFAULT_MODEL` (default `openrouter/free`) — chat, tool calling; images auto-routed to a free vision model |
+| `ahari-vision` | Best available free vision model |
+| `<provider>/<model>:free` | Any free OpenRouter model directly, e.g. `meta-llama/llama-3.3-70b-instruct:free` — list them with `GET /v1/models` |
 | `groq/<model>` | Any Groq model directly (chat passthrough; Groq is mainly used for audio) |
-| unknown name | Always routes to Minimax `minimax-m3:cloud` |
+| unknown bare name (e.g. `gpt-4o`) | Routes to the default free model. Paid OpenRouter models are rejected with HTTP 400 |
 
 ---
 
@@ -130,7 +133,7 @@ curl https://api.aharbot.qzz.io/v1/chat/completions \
   }'
 ```
 
-> Minimax thinking blocks arrive in the stream as `delta.reasoning_content` before the final answer.
+> Reasoning/thinking tokens arrive in the stream as `delta.reasoning_content` before the final answer (for models that emit them).
 
 ### curl — tool calling
 
@@ -251,7 +254,7 @@ const reader = res.body.getReader();
 
 ## 🖼️ Vision (image input)
 
-The same Minimax model handles images — send a base64 data URI or a public image URL:
+Send a base64 data URI or a public image URL (the request is routed to a free vision-capable model):
 
 ```python
 import base64
@@ -273,7 +276,7 @@ resp = client.chat.completions.create(
 print(resp.choices[0].message.content)
 ```
 
-> Any request containing an image automatically stays on Minimax — no separate vision model needed.
+> Any request containing an image is automatically routed to a free vision model. Use `ahari-vision` or a specific vision model id to choose explicitly.
 
 ---
 
@@ -350,15 +353,18 @@ for line in r.iter_lines():
 
 ## 🔑 How key rotation works
 
-- `OLLAMA_API_KEYS` is split on commas: `key1,key2,key3,...,key10`.
+- `OPENROUTER_API_KEYS` is split on commas: `key1,key2,key3,...,key10`.
 - Every request takes the **next key in the ring**; after `key10` it loops back to `key1`.
-- On `401 / 403 / 429` (or network failure) the request is **immediately retried with the next key**.
+- On `401 / 402 / 403 / 429` (or 5xx / network failure) the request is **immediately retried with the next key**.
 - After 2 consecutive failures a key enters a **cooldown** (30s default, `KEY_COOLDOWN_SECONDS`), so exhausted keys are skipped instead of slowing everyone down.
 - Watch it live: `GET /v1/status` shows per-key usage and cooldowns.
 
 ---
 
 ## 🛡️ Notes & security
+
+- **Free-tier limits:** OpenRouter limits free models per account (requests/minute and requests/day). A public keyless service shares those limits between all users, so add several keys to `OPENROUTER_API_KEYS` and keep `RATE_LIMIT_PER_MIN` sensible.
+- **Only free models are served** unless you set `ALLOW_PAID_MODELS=1`.
 
 - The API is **intentionally open** (no user keys) — protect it with Railway network policies, Cloudflare, or a proxy if you deploy publicly at scale.
 - The terminal sandbox runs inside the Railway container and is path-restricted (`SANDBOX_DIR`); commands are killed after their timeout. Treat it as a **demo/code-execution playground** — do not mount it to production data.
@@ -370,7 +376,7 @@ for line in r.iter_lines():
 ```
 ├── app/
 │   ├── main.py        # FastAPI app — all endpoints
-│   ├── providers.py   # Ollama (rotated keys) + Groq Whisper, model routing
+│   ├── providers.py   # OpenRouter (rotated keys) + Groq Whisper, model routing
 │   ├── keys.py        # KeyRing: round-robin rotation + failover + cooldown
 │   ├── tools.py       # terminal / file / web-search tools + sandbox
 │   └── agent.py       # autonomous tool-calling agent loop

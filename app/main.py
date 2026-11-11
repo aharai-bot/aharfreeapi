@@ -17,7 +17,7 @@ from .providers import keyring
 
 app = FastAPI(
     title="AharAPI — Free Universal AI API",
-    description="OpenAI-compatible free AI API with rotated Ollama keys, Groq fast models, tool calling, vision, audio transcription and a terminal sandbox.",
+    description="OpenAI-compatible free AI API powered by OpenRouter free models (rotated keys), tool calling, vision, audio transcription and a terminal sandbox.",
     version="1.0.0",
 )
 
@@ -91,7 +91,7 @@ async def envcheck():
         if os.environ.get(name)
     }
     return {
-        "has_ollama_keys": bool(os.environ.get("OLLAMA_API_KEYS")),
+        "has_openrouter_keys": bool(os.environ.get("OPENROUTER_API_KEYS") or os.environ.get("OPENROUTER_API_KEY")),
         "has_groq": bool(os.environ.get("GROQ_API_KEY")),
         "has_google": bool(os.environ.get("GOOGLE_API_KEY") and os.environ.get("GOOGLE_CSE_ID")),
         "railway_meta": meta,
@@ -131,15 +131,16 @@ footer{margin-top:32px;padding-top:16px;border-top:1px solid #30363d;color:#8b94
 
 @app.get("/v1/models")
 async def list_models():
-    return providers.available_models()
+    return await providers.available_models()
 
 
 @app.get("/v1/status")
 async def status():
     return {
         "providers": {
-            "ollama_keys": keyring.count,
-            "ollama": keyring.status(),
+            "openrouter_keys": keyring.count,
+            "openrouter": keyring.status(),
+            "default_model": providers.DEFAULT_MODEL,
             "groq": bool(os.environ.get("GROQ_API_KEY")),
             "web_search": bool(os.environ.get("GOOGLE_API_KEY") and os.environ.get("GOOGLE_CSE_ID")),
         },
@@ -151,15 +152,6 @@ async def status():
 # Chat completions (OpenAI-compatible, streaming + non-streaming)
 # ---------------------------------------------------------------------------
 
-class ChatMessage(BaseModel):
-    role: str
-    content: str | list | None = None
-    tool_calls: list | None = None
-    tool_call_id: str | None = None
-    name: str | None = None
-    thinking: str | None = None
-
-
 class ChatRequest(BaseModel):
     model: str = "ahari"
     messages: list[dict] = Field(...)
@@ -170,6 +162,8 @@ class ChatRequest(BaseModel):
     tools: list[dict] | None = None
     tool_choice: str | dict | None = None
     seed: int | None = None
+    stop: str | list[str] | None = None
+    response_format: dict | None = None
     user: str | None = None
 
 
@@ -179,34 +173,29 @@ def _base_id():
 
 @app.post("/v1/chat/completions")
 async def chat_completions(req: ChatRequest):
-    has_img = providers.has_image_content(req.messages)
-    provider, model = providers.resolve_model(req.model, has_img).split(":", 1)
-    msg_id = _base_id()
-    created = int(time.time())
-    tools_param = req.tools or None
+    try:
+        provider, model = (
+            await providers.resolve_model(req.model, providers.has_image_content(req.messages))
+        ).split(":", 1)
+    except providers.ModelNotAllowed as exc:
+        return JSONResponse(status_code=400, content={"error": {"message": str(exc), "type": "invalid_request_error"}})
+
+    kwargs = dict(tools=req.tools or None, temperature=req.temperature, max_tokens=req.max_tokens)
+    if provider == "openrouter":  # extra OpenAI params OpenRouter understands
+        kwargs["extra"] = {
+            "top_p": req.top_p, "tool_choice": req.tool_choice if req.tools else None,
+            "seed": req.seed, "stop": req.stop, "response_format": req.response_format,
+        }
+    gen = providers.chat_stream(provider, model, req.messages, **kwargs)
 
     if req.stream:
         async def sse_gen():
-            sent_usage = False
             try:
-                if provider == "groq":
-                    gen = providers.groq_chat(model, req.messages, tools=tools_param, temperature=req.temperature, max_tokens=req.max_tokens)
-                    async for chunk in gen:
-                        data = chunk.model_dump()
-                        yield f"data: {json.dumps(data)}\n\n"
-                        if getattr(chunk, "usage", None) and not sent_usage:
-                            sent_usage = True
-                    yield "data: [DONE]\n\n"
-                else:
-                    tool_index_ref = [0]
-                    gen = providers.ollama_chat(model, req.messages, tools=tools_param, temperature=req.temperature, max_tokens=req.max_tokens)
-                    async for obj in gen:
-                        chunk = providers._ollama_chunk_to_openai(obj, req.model, msg_id, created, tool_index_ref)
-                        yield f"data: {json.dumps(chunk)}\n\n"
-                    yield "data: [DONE]\n\n"
+                async for chunk in gen:
+                    yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
             except providers.ProviderError as exc:
                 yield f"data: {json.dumps({'error': {'message': str(exc), 'type': 'provider_error'}})}\n\n"
-                yield "data: [DONE]\n\n"
+            yield "data: [DONE]\n\n"
 
         return StreamingResponse(
             sse_gen(),
@@ -214,81 +203,18 @@ async def chat_completions(req: ChatRequest):
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
-    # non-streaming
     try:
-        if provider == "groq":
-            chunks = []
-            async for chunk in providers.groq_chat(model, req.messages, tools=tools_param, temperature=req.temperature, max_tokens=req.max_tokens):
-                chunks.append(chunk)
-            content = "".join(c.choices[0].delta.content or "" for c in chunks if c.choices)
-            tool_calls = []
-            seen = {}
-            for c in chunks:
-                for tc in (c.choices[0].delta.tool_calls if c.choices and c.choices[0].delta else None) or []:
-                    entry = seen.setdefault(tc.index, {"id": tc.id or "", "name": "", "arguments": ""})
-                    if tc.id:
-                        entry["id"] = tc.id
-                    if tc.function:
-                        entry["name"] += tc.function.name or ""
-                        entry["arguments"] += tc.function.arguments or ""
-            for idx in sorted(seen):
-                e = seen[idx]
-                tool_calls.append({"id": e["id"], "type": "function", "function": {"name": e["name"], "arguments": e["arguments"]}})
-            usage = chunks[-1].usage.model_dump() if chunks and getattr(chunks[-1], "usage", None) else None
-            finish_reason = "tool_calls" if tool_calls else "stop"
-            message = {"role": "assistant", "content": content or None}
-            if tool_calls:
-                message["tool_calls"] = tool_calls
-            return {
-                "id": msg_id,
-                "object": "chat.completion",
-                "created": created,
-                "model": req.model,
-                "choices": [{"index": 0, "message": message, "finish_reason": finish_reason}],
-                "usage": usage,
-            }
-        else:
-            content_parts = []
-            thinking_parts = []
-            tool_calls = []
-            usage = None
-            async for obj in providers.ollama_chat(model, req.messages, tools=tools_param, temperature=req.temperature, max_tokens=req.max_tokens):
-                msg = obj.get("message", {})
-                if msg.get("content"):
-                    content_parts.append(msg["content"])
-                if msg.get("thinking"):
-                    thinking_parts.append(msg["thinking"])
-                for tc in msg.get("tool_calls") or []:
-                    fn = tc.get("function", {})
-                    tool_calls.append(
-                        {
-                            "id": f"call_{uuid.uuid4().hex[:16]}",
-                            "type": "function",
-                            "function": {"name": fn.get("name"), "arguments": json.dumps(fn.get("arguments") or {})},
-                        }
-                    )
-                if obj.get("done"):
-                    usage = {
-                        "prompt_tokens": obj.get("prompt_eval_count", 0),
-                        "completion_tokens": obj.get("eval_count", 0),
-                        "total_tokens": (obj.get("prompt_eval_count", 0) or 0) + (obj.get("eval_count", 0) or 0),
-                    }
-            content = "".join(content_parts)
-            message = {"role": "assistant", "content": content or None}
-            if thinking_parts:
-                message["reasoning_content"] = "".join(thinking_parts)
-            if tool_calls:
-                message["tool_calls"] = tool_calls
-            return {
-                "id": msg_id,
-                "object": "chat.completion",
-                "created": created,
-                "model": req.model,
-                "choices": [{"index": 0, "message": message, "finish_reason": "tool_calls" if tool_calls else "stop"}],
-                "usage": usage,
-            }
+        done = await providers.collect_completion(gen)
     except providers.ProviderError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
+    return {
+        "id": done["id"] or _base_id(),
+        "object": "chat.completion",
+        "created": int(time.time()),
+        "model": done["model"] or req.model,
+        "choices": [{"index": 0, "message": done["message"], "finish_reason": done["finish_reason"]}],
+        "usage": done["usage"],
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -334,15 +260,20 @@ async def agent_run_endpoint(req: AgentRequest, request: Request):
     usage = None
     steps = 0
     truncated = False
-    async for ev in agent.agent_run(req.messages, model=req.model, base_url=base_url, max_steps=req.max_steps):
-        if ev["type"] == "delta":
-            content_parts.append(ev["content"])
-        elif ev["type"] == "tool":
-            executed.append(ev)
-        elif ev["type"] == "done":
-            usage = ev.get("usage")
-            steps = ev.get("steps", 0)
-            truncated = ev.get("truncated", False)
+    try:
+        async for ev in agent.agent_run(req.messages, model=req.model, base_url=base_url, max_steps=req.max_steps):
+            if ev["type"] == "delta":
+                content_parts.append(ev["content"])
+            elif ev["type"] == "tool":
+                executed.append(ev)
+            elif ev["type"] == "done":
+                usage = ev.get("usage")
+                steps = ev.get("steps", 0)
+                truncated = ev.get("truncated", False)
+    except providers.ModelNotAllowed as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except providers.ProviderError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
     return {
         "object": "agent.run",
         "content": "".join(content_parts),

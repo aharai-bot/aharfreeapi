@@ -1,3 +1,10 @@
+"""Providers: OpenRouter (rotated keys, free models) + Groq (Whisper audio / optional chat).
+
+OpenRouter speaks the OpenAI protocol natively, so requests and streamed chunks
+are passed through with almost no conversion. Every provider yields plain
+OpenAI-style ``chat.completion.chunk`` dicts, which keeps main.py and agent.py
+provider-agnostic.
+"""
 import json
 import os
 import time
@@ -7,49 +14,127 @@ import httpx
 
 from .keys import KeyRing
 
-OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "https://ollama.com").rstrip("/")
-DEFAULT_OLLAMA_MODEL = os.environ.get("DEFAULT_OLLAMA_MODEL", "minimax-m3:cloud")
+OPENROUTER_BASE_URL = os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
+# "openrouter/free" is OpenRouter's free-models router: it picks an available free model per request.
+# Set DEFAULT_MODEL to any specific free id (e.g. "meta-llama/llama-3.3-70b-instruct:free") to pin one.
+DEFAULT_MODEL = os.environ.get("DEFAULT_MODEL", "openrouter/free")
+# Optional: pin the model used for image requests. Otherwise the first free vision model is auto-picked.
+VISION_MODEL = os.environ.get("VISION_MODEL", "")
+# Optional comma-separated backups tried by OpenRouter if the main model errors.
+FALLBACK_MODELS = [m.strip() for m in os.environ.get("FALLBACK_MODELS", "").split(",") if m.strip()]
+# Safety: this API is public + keyless, so only FREE models are allowed unless you opt in.
+ALLOW_PAID_MODELS = os.environ.get("ALLOW_PAID_MODELS", "").lower() in ("1", "true", "yes")
 GROQ_WHISPER_MODEL = os.environ.get("GROQ_WHISPER_MODEL", "whisper-large-v3-turbo")
+MODELS_CACHE_TTL = int(os.environ.get("MODELS_CACHE_TTL", "600"))
 
 keyring = KeyRing()
 
 
 class ProviderError(Exception):
+    """Non-retryable provider error (bad request, unknown model...)."""
+
+
+class ProviderRetryable(ProviderError):
+    """Temporary error (network, 5xx, bad first chunk): try the next key."""
+
+
+class ProviderAuthError(ProviderRetryable):
+    """Key rejected / out of credit / rate limited: try the next key."""
+
+    def __init__(self, msg, hard=False):
+        super().__init__(msg)
+        self.hard = hard
+
+
+class ModelNotAllowed(ProviderError):
     pass
 
 
-class ProviderAuthError(ProviderError):
-    pass
+# ---------------------------------------------------------------------------
+# Free-model catalogue (cached)
+# ---------------------------------------------------------------------------
+
+_models_cache = {"ts": 0.0, "data": []}
+
+
+async def list_free_models(force=False):
+    """Return [{"id": str, "vision": bool}], vision models first. Cached."""
+    now = time.time()
+    if not force and _models_cache["data"] and now - _models_cache["ts"] < MODELS_CACHE_TTL:
+        return _models_cache["data"]
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            r = await client.get(f"{OPENROUTER_BASE_URL}/models")
+            r.raise_for_status()
+            raw = r.json().get("data", [])
+    except Exception:
+        return _models_cache["data"]  # stale cache (or empty) is better than failing
+    free = []
+    for m in raw:
+        pricing = m.get("pricing") or {}
+        try:
+            is_free = float(pricing.get("prompt", 1)) == 0 and float(pricing.get("completion", 1)) == 0
+        except (TypeError, ValueError):
+            is_free = False
+        if is_free or str(m.get("id", "")).endswith(":free"):
+            mods = (m.get("architecture") or {}).get("input_modalities") or []
+            free.append({"id": m["id"], "vision": "image" in mods})
+    free.sort(key=lambda x: (not x["vision"], x["id"]))
+    _models_cache.update(ts=now, data=free)
+    return free
+
+
+async def pick_vision_model():
+    if VISION_MODEL:
+        return VISION_MODEL
+    for m in await list_free_models():
+        if m["vision"]:
+            return m["id"]
+    return DEFAULT_MODEL
 
 
 # ---------------------------------------------------------------------------
 # Model routing
 # ---------------------------------------------------------------------------
 
-MODEL_ALIASES = {
-    "ahari": f"ollama:{DEFAULT_OLLAMA_MODEL}",
-    "ahari-minimax": f"ollama:{DEFAULT_OLLAMA_MODEL}",
-    "minimax-m3": f"ollama:{DEFAULT_OLLAMA_MODEL}",
-    "ahari-fast": f"ollama:{DEFAULT_OLLAMA_MODEL}",
-    "fast": f"ollama:{DEFAULT_OLLAMA_MODEL}",
-    "ahari-vision": f"ollama:{DEFAULT_OLLAMA_MODEL}",
-    "vision": f"ollama:{DEFAULT_OLLAMA_MODEL}",
-    "gpt-3.5-turbo": f"ollama:{DEFAULT_OLLAMA_MODEL}",
-    "gpt-4o": f"ollama:{DEFAULT_OLLAMA_MODEL}",
+DEFAULT_ALIASES = {
+    "ahari", "ahari-fast", "ahari-free", "fast", "free", "default",
+    "gpt-3.5-turbo", "gpt-4", "gpt-4o", "gpt-4o-mini",
 }
+VISION_ALIASES = {"ahari-vision", "vision"}
 
 
-def resolve_model(model: str, has_image: bool = False):
+async def resolve_model(model, has_image=False):
+    """Return "provider:model_id". Raises ModelNotAllowed for paid models."""
     model = (model or "ahari").strip()
-    resolved = MODEL_ALIASES.get(model.lower())
-    if resolved:
-        return resolved
-    if model.startswith("ollama/") or model.startswith("ollama:"):
-        return "ollama:" + model.split(":", 1)[1]
-    if model.startswith("groq/") or model.startswith("groq:"):
-        return "groq:" + model.split(":", 1)[1]
-    # unknown model name -> Minimax via Ollama (handles both chat and vision)
-    return f"ollama:{DEFAULT_OLLAMA_MODEL}"
+    low = model.lower()
+
+    if low in VISION_ALIASES or (low in DEFAULT_ALIASES and has_image):
+        return f"openrouter:{await pick_vision_model()}"
+    if low in DEFAULT_ALIASES:
+        return f"openrouter:{DEFAULT_MODEL}"
+
+    if low.startswith(("groq/", "groq:")):
+        return "groq:" + model[5:]
+
+    if low.startswith("openrouter:"):
+        model = model.split(":", 1)[1]
+    elif low.startswith(("ollama/", "ollama:")):
+        # legacy clients that still ask for Ollama models
+        return f"openrouter:{await pick_vision_model() if has_image else DEFAULT_MODEL}"
+
+    if "/" not in model:
+        # unknown bare name -> default free model
+        return f"openrouter:{await pick_vision_model() if has_image else DEFAULT_MODEL}"
+
+    if not ALLOW_PAID_MODELS and model != "openrouter/free" and not model.endswith(":free"):
+        free_ids = {m["id"] for m in await list_free_models()}
+        if model not in free_ids:
+            raise ModelNotAllowed(
+                f"Model '{model}' is not a free model. This API only serves free models "
+                f"(ids ending in ':free', or 'openrouter/free'). See GET /v1/models."
+            )
+    return f"openrouter:{model}"
 
 
 def has_image_content(messages):
@@ -57,206 +142,147 @@ def has_image_content(messages):
         c = m.get("content")
         if isinstance(c, list):
             for part in c:
-                if isinstance(part, dict) and part.get("type") == "image_url":
+                if isinstance(part, dict) and part.get("type") in ("image_url", "input_image"):
                     return True
     return False
 
 
-def available_models():
-    return {
-        "object": "list",
-        "data": [
-            {
-                "id": "ahari",
-                "object": "model",
-                "owned_by": "ahari",
-                "description": f"Minimax {DEFAULT_OLLAMA_MODEL} via Ollama cloud (rotated keys) — chat + vision",
-            },
-            {
-                "id": "ahari-vision",
-                "object": "model",
-                "owned_by": "ahari",
-                "description": f"Minimax {DEFAULT_OLLAMA_MODEL} vision (same model, images auto-routed)",
-            },
-            {
-                "id": f"ollama/{DEFAULT_OLLAMA_MODEL}",
-                "object": "model",
-                "owned_by": "ollama",
-                "description": f"Direct Minimax model ({DEFAULT_OLLAMA_MODEL})",
-            },
-            {
-                "id": f"groq/{GROQ_WHISPER_MODEL}",
-                "object": "model",
-                "owned_by": "groq",
-                "description": "Audio transcription only (Whisper via Groq)",
-            },
-        ],
-    }
+async def available_models():
+    data = [
+        {"id": "ahari", "object": "model", "owned_by": "ahari",
+         "description": f"Default free model ({DEFAULT_MODEL}) — chat, tools; images auto-routed to a vision model"},
+        {"id": "ahari-vision", "object": "model", "owned_by": "ahari",
+         "description": "Best available free vision model"},
+        {"id": f"groq/{GROQ_WHISPER_MODEL}", "object": "model", "owned_by": "groq",
+         "description": "Audio transcription only (Whisper via Groq)"},
+    ]
+    for m in await list_free_models():
+        data.append({"id": m["id"], "object": "model", "owned_by": "openrouter",
+                     "vision": m["vision"], "description": "Free model on OpenRouter"})
+    return {"object": "list", "data": data}
 
 
 # ---------------------------------------------------------------------------
-# Message format conversion (OpenAI <-> Ollama)
+# OpenRouter chat (rotated keys, SSE streaming)
 # ---------------------------------------------------------------------------
 
-def to_ollama_messages(messages):
+def _clean_messages(messages):
+    """Drop non-standard fields (e.g. 'thinking') that strict providers reject."""
     out = []
     for m in messages:
-        role = m.get("role", "user")
-        content = m.get("content")
-        images = []
-        if isinstance(content, list):
-            texts = []
-            for part in content:
-                if not isinstance(part, dict):
-                    continue
-                if part.get("type") == "text":
-                    texts.append(str(part.get("text", "")))
-                elif part.get("type") == "image_url":
-                    url = part.get("image_url", {}).get("url", "")
-                    if url.startswith("data:"):
-                        b64 = url.split(",", 1)[1] if "," in url else url
-                        images.append(b64)
-                    else:
-                        images.append(url)
-            content = "\n".join(t for t in texts if t) or None
-        if role == "assistant" and m.get("tool_calls"):
-            tool_calls = []
-            for tc in m.get("tool_calls", []):
-                fn = tc.get("function", {})
-                try:
-                    args = json.loads(fn.get("arguments") or "{}")
-                except (json.JSONDecodeError, TypeError):
-                    args = {}
-                tool_calls.append({"function": {"name": fn.get("name"), "arguments": args}})
-            out.append({"role": "assistant", "content": content, "tool_calls": tool_calls})
-            continue
-        if role == "tool":
-            out.append({"role": "tool", "content": str(content) if content is not None else "ok"})
-            continue
-        msg = {"role": role, "content": content}
-        if images:
-            msg["images"] = images
-        out.append(msg)
+        m = {k: v for k, v in m.items() if k not in ("thinking", "reasoning_content") and v is not None or k == "content"}
+        out.append(m)
     return out
 
 
-# ---------------------------------------------------------------------------
-# Ollama (rotated keys) - NDJSON streaming over HTTP
-# ---------------------------------------------------------------------------
-
-def _ollama_chunk_to_openai(obj, model, msg_id, created, tool_index_ref):
-    """Convert one Ollama NDJSON chunk into an OpenAI-style chunk dict."""
-    message = obj.get("message", {})
-    delta = {"role": "assistant"}
-    tool_calls = message.get("tool_calls")
-    if message.get("thinking"):
-        delta["reasoning_content"] = message["thinking"]
-    if message.get("content"):
-        delta["content"] = message["content"]
-    if tool_calls:
-        out_calls = []
-        for tc in tool_calls:
-            fn = tc.get("function", {})
-            idx = tool_index_ref[0]
-            tool_index_ref[0] += 1
-            out_calls.append(
-                {
-                    "index": idx,
-                    "id": f"call_{uuid.uuid4().hex[:16]}",
-                    "type": "function",
-                    "function": {
-                        "name": fn.get("name"),
-                        "arguments": json.dumps(fn.get("arguments") or {}),
-                    },
-                }
-            )
-        delta["tool_calls"] = out_calls
-    finish = None
-    if obj.get("done"):
-        finish = "tool_calls" if tool_calls else "stop"
-    usage = None
-    if obj.get("done") and obj.get("prompt_eval_count") is not None:
-        usage = {
-            "prompt_tokens": obj.get("prompt_eval_count", 0),
-            "completion_tokens": obj.get("eval_count", 0),
-            "total_tokens": obj.get("prompt_eval_count", 0) + obj.get("eval_count", 0),
-        }
-    return {
-        "id": msg_id,
-        "object": "chat.completion.chunk",
-        "created": created,
-        "model": model,
-        "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
-        "usage": usage,
-    }
+def _normalize_chunk(obj):
+    """Expose OpenRouter's `reasoning` as `reasoning_content` (what most clients expect)."""
+    for choice in obj.get("choices") or []:
+        for part in ("delta", "message"):
+            d = choice.get(part)
+            if isinstance(d, dict) and d.get("reasoning") and not d.get("reasoning_content"):
+                d["reasoning_content"] = d["reasoning"]
+    return obj
 
 
-async def _ollama_chat_once(key, model, ollama_messages, tools=None, temperature=None, max_tokens=None):
-    payload = {"model": model, "messages": ollama_messages, "stream": True}
-    if tools:
-        payload["tools"] = tools
-    if temperature is not None:
-        payload["options"] = {**payload.get("options", {}), "temperature": temperature}
-    if max_tokens is not None:
-        payload["options"] = {**payload.get("options", {}), "num_predict": max_tokens}
-    headers = {"Authorization": f"Bearer {key}"}
+def _headers(key):
+    h = {"Authorization": f"Bearer {key}", "Content-Type": "application/json", "X-Title": "AharAPI"}
+    ref = os.environ.get("OPENROUTER_REFERER") or os.environ.get("RAILWAY_PUBLIC_DOMAIN")
+    if ref:
+        h["HTTP-Referer"] = ref if ref.startswith("http") else f"https://{ref}"
+    return h
+
+
+async def _openrouter_once(key, payload):
     timeout = httpx.Timeout(900.0, connect=30.0)
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
             async with client.stream(
-                "POST", f"{OLLAMA_HOST}/api/chat", json=payload, headers=headers
+                "POST", f"{OPENROUTER_BASE_URL}/chat/completions", json=payload, headers=_headers(key)
             ) as resp:
-                if resp.status_code in (401, 403, 429):
-                    raise ProviderAuthError(f"Ollama auth/rate error: HTTP {resp.status_code}")
                 if resp.status_code != 200:
                     body = (await resp.aread())[:500].decode("utf-8", "ignore")
-                    raise ProviderError(f"Ollama error HTTP {resp.status_code}: {body}")
+                    code = resp.status_code
+                    if code in (401, 402, 403):
+                        raise ProviderAuthError(f"OpenRouter key rejected / no credit: HTTP {code}: {body}", hard=True)
+                    if code == 429:
+                        raise ProviderAuthError(f"OpenRouter rate limit: HTTP 429: {body}")
+                    if code == 408 or code >= 500:
+                        raise ProviderRetryable(f"OpenRouter server error HTTP {code}: {body}")
+                    raise ProviderError(f"OpenRouter error HTTP {code}: {body}")
                 async for line in resp.aiter_lines():
                     line = line.strip()
-                    if not line:
+                    # blank lines + ": OPENROUTER PROCESSING" keep-alive comments
+                    if not line or line.startswith(":"):
                         continue
+                    if line.startswith("data:"):
+                        line = line[5:].strip()
+                    if line == "[DONE]":
+                        return
                     try:
                         yield json.loads(line)
                     except json.JSONDecodeError:
                         continue
     except httpx.HTTPError as exc:
-        raise ProviderError(f"Ollama network error: {exc}") from exc
+        raise ProviderRetryable(f"OpenRouter network error: {exc}") from exc
 
 
-async def ollama_chat(model, messages, tools=None, temperature=None, max_tokens=None):
-    """Chat with Ollama using the key ring (rotates + failover)."""
+async def openrouter_chat(model, messages, tools=None, temperature=None, max_tokens=None, extra=None):
+    """Stream a chat completion, rotating keys. Yields OpenAI-style chunk dicts.
+
+    Fails over to the next key on 401/402/403/429/5xx/network errors, but only
+    while nothing has been streamed yet (so output is never duplicated).
+    """
     if keyring.count == 0:
         raise ProviderError(
-            "OLLAMA_API_KEYS is not configured on the server. "
-            "Add it in Railway: Settings -> Variables -> New Variable -> "
-            "OLLAMA_API_KEYS = key1,key2,key3 (keys from ollama.com/settings/keys), then redeploy."
+            "OPENROUTER_API_KEYS is not configured on the server. Add it in Railway: "
+            "Settings -> Variables -> OPENROUTER_API_KEYS = key1,key2,key3 "
+            "(keys from openrouter.ai/settings/keys), then redeploy."
         )
-    ollama_messages = to_ollama_messages(messages)
-    attempts = max(keyring.count, 1)
+    payload = {"model": model, "messages": _clean_messages(messages), "stream": True}
+    if FALLBACK_MODELS:
+        payload["models"] = [model] + [m for m in FALLBACK_MODELS if m != model]
+    if tools:
+        payload["tools"] = tools
+    if temperature is not None:
+        payload["temperature"] = temperature
+    if max_tokens is not None:
+        payload["max_tokens"] = max_tokens
+    for k, v in (extra or {}).items():
+        if v is not None:
+            payload[k] = v
+
     last_err = None
-    for _ in range(attempts):
+    for _ in range(keyring.count):
         key = keyring.next()
-        if key is None:
-            raise ProviderError("No Ollama API keys configured")
+        started = False
         try:
-            async for chunk in _ollama_chat_once(key, model, ollama_messages, tools, temperature, max_tokens):
-                yield chunk
+            async for obj in _openrouter_once(key, payload):
+                if obj.get("error") and not started:
+                    err = obj["error"]
+                    raise ProviderRetryable(f"OpenRouter error: {err.get('message', err) if isinstance(err, dict) else err}")
+                if obj.get("error"):
+                    err = obj["error"]
+                    raise ProviderError(f"OpenRouter stream error: {err.get('message', err) if isinstance(err, dict) else err}")
+                started = True
+                yield _normalize_chunk(obj)
             keyring.mark_success(key)
             return
         except ProviderAuthError as exc:
+            keyring.mark_failure(key, hard=exc.hard)
             last_err = exc
+            if started:
+                raise
+        except ProviderRetryable as exc:
             keyring.mark_failure(key)
-            continue
-        except ProviderError as exc:
-            # network / server error -> try next key too
             last_err = exc
-            keyring.mark_failure(key)
-            continue
-    raise ProviderError(f"All Ollama keys failed: {last_err}")
+            if started:
+                raise
+    raise ProviderError(f"All OpenRouter keys failed: {last_err}")
 
 
 # ---------------------------------------------------------------------------
-# Groq (fast, OpenAI-compatible)
+# Groq (audio transcription + optional chat passthrough)
 # ---------------------------------------------------------------------------
 
 _groq_client = None
@@ -274,10 +300,10 @@ def get_groq_client():
     return _groq_client
 
 
-async def groq_chat(model, messages, tools=None, temperature=None, max_tokens=None):
-    """Chat with Groq (already OpenAI-compatible, streams OpenAI-format chunks)."""
+async def groq_chat(model, messages, tools=None, temperature=None, max_tokens=None, extra=None):
+    """Chat with Groq. Yields OpenAI-style chunk dicts (same shape as openrouter_chat)."""
     client = get_groq_client()
-    kwargs = dict(model=model, messages=messages, stream=True)
+    kwargs = dict(model=model, messages=_clean_messages(messages), stream=True)
     if tools:
         kwargs["tools"] = tools
     if temperature is not None:
@@ -287,7 +313,10 @@ async def groq_chat(model, messages, tools=None, temperature=None, max_tokens=No
     try:
         stream = await client.chat.completions.create(**kwargs)
         async for chunk in stream:
-            yield chunk
+            obj = chunk.model_dump()
+            if not obj.get("usage") and getattr(chunk, "x_groq", None) and getattr(chunk.x_groq, "usage", None):
+                obj["usage"] = chunk.x_groq.usage.model_dump()
+            yield obj
     except Exception as exc:
         raise ProviderError(f"Groq error: {exc}") from exc
 
@@ -302,9 +331,73 @@ async def groq_transcribe(file_bytes, filename, model=None, response_format="jso
     )
     if language:
         kwargs["language"] = language
-    result = await client.audio.transcriptions.create(**kwargs)
-    return result
+    return await client.audio.transcriptions.create(**kwargs)
 
 
-def _now():
-    return int(time.time())
+# ---------------------------------------------------------------------------
+# Helpers shared by /v1/chat/completions and the agent
+# ---------------------------------------------------------------------------
+
+def chat_stream(provider, model, messages, **kw):
+    if provider == "groq":
+        return groq_chat(model, messages, **kw)
+    return openrouter_chat(model, messages, **kw)
+
+
+async def collect_completion(gen):
+    """Consume a chunk stream and merge it into one message.
+
+    Returns {"id", "model", "message", "finish_reason", "usage"}; message has
+    content / reasoning_content / tool_calls in OpenAI format.
+    """
+    content, reasoning = [], []
+    calls = []  # list of {"id","name","arguments"}
+    by_index = {}
+    usage, finish, model, cid = None, None, None, None
+    async for ch in gen:
+        cid = cid or ch.get("id")
+        model = ch.get("model") or model
+        usage = ch.get("usage") or usage
+        for choice in ch.get("choices") or []:
+            d = choice.get("delta") or {}
+            if d.get("content"):
+                content.append(d["content"])
+            if d.get("reasoning_content"):
+                reasoning.append(d["reasoning_content"])
+            for tc in d.get("tool_calls") or []:
+                idx = tc.get("index", 0)
+                entry = by_index.get(idx)
+                # some backends reuse index 0 for every call but give each a new id
+                if entry is not None and tc.get("id") and entry["id"] and tc["id"] != entry["id"]:
+                    entry = None
+                    idx = max(by_index) + 1
+                if entry is None:
+                    entry = {"id": "", "name": "", "arguments": ""}
+                    by_index[idx] = entry
+                    calls.append(entry)
+                if tc.get("id"):
+                    entry["id"] = tc["id"]
+                fn = tc.get("function") or {}
+                if fn.get("name") and not entry["name"]:
+                    entry["name"] = fn["name"]
+                if fn.get("arguments"):
+                    a = fn["arguments"]
+                    entry["arguments"] += a if isinstance(a, str) else json.dumps(a)
+            if choice.get("finish_reason"):
+                finish = choice["finish_reason"]
+    message = {"role": "assistant", "content": "".join(content) or None}
+    if reasoning:
+        message["reasoning_content"] = "".join(reasoning)
+    tool_calls = [
+        {
+            "id": c["id"] or f"call_{uuid.uuid4().hex[:16]}",
+            "type": "function",
+            "function": {"name": c["name"], "arguments": c["arguments"] or "{}"},
+        }
+        for c in calls
+        if c["name"]
+    ]
+    if tool_calls:
+        message["tool_calls"] = tool_calls
+        finish = "tool_calls"
+    return {"id": cid, "model": model, "message": message, "finish_reason": finish or "stop", "usage": usage}
