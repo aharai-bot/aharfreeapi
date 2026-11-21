@@ -5,6 +5,7 @@ import time
 from . import providers, tools
 
 # Any model alias or free OpenRouter id (e.g. "ahari" or "qwen/qwen3-coder:free"). Needs tool-calling support.
+# Messages containing images are automatically served by Groq vision (GROQ_VISION_MODEL).
 AGENT_MODEL = os.environ.get("AGENT_MODEL", "ahari")
 MAX_AGENT_STEPS = int(os.environ.get("MAX_AGENT_STEPS", "12"))
 MAX_AGENT_OUTPUT = int(os.environ.get("MAX_AGENT_OUTPUT", "12000"))

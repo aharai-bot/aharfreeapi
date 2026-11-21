@@ -6,7 +6,7 @@
 
 Chat · Streaming · Tool calling · Vision · Audio transcription · Terminal sandbox agent
 
-**Powered by OpenRouter free models (rotated API keys)**
+**Text on OpenRouter free models (rotated API keys) · Image understanding & audio on Groq**
 
 ---
 
@@ -39,15 +39,15 @@ curl https://api.aharbot.qzz.io/v1/chat/completions \
 
 ## ✨ Features
 
-- **Free OpenRouter models** — chat, vision and tool calling run on OpenRouter's free models. Default is `openrouter/free` (OpenRouter picks an available free model per request); pin any specific free model with `DEFAULT_MODEL`.
+- **Free OpenRouter models** — text chat and tool calling run on OpenRouter's free models. Default is `openrouter/free` (OpenRouter picks an available free model per request); pin any specific free model with `DEFAULT_MODEL`.
 - **OpenAI-compatible API** — works with every language and library that speaks OpenAI's protocol: Python `openai`, curl, Node.js, Java, Go, Rust, PHP, JS fetch... no special SDK needed.
 - **100% free & keyless** for end users — all real API keys live only inside your Railway environment variables.
 - **Rotating OpenRouter keys** — `OPENROUTER_API_KEYS` are used round-robin (key1 → key2 → … → keyN → key1). If a key is rejected, out of credit or rate-limited (401/402/403/429), or OpenRouter errors, the service fails over to the next healthy key, and dead keys get a short cooldown.
 - **Blazing fast streaming (SSE)** — realtime token-by-token output over `text/event-stream`, ready for chatbots and agent UIs. Reasoning/thinking tokens are streamed as `reasoning_content`.
 - **Tool calling** — OpenAI-style `tools` pass straight through to OpenRouter, so you can plug your own functions (pick a free model that supports tools).
 - **Autonomous agent with a terminal sandbox** — the AI can run real shell commands, create/edit/list files, run servers and scripts, and give the user **public download links** to generated files (`/files/...`).
-- **Vision** — send images (base64 data URI or public URL) in chat messages; requests with images are auto-routed to a free vision-capable model.
-- **Audio transcription** — Groq Whisper (`whisper-large-v3-turbo`) speech-to-text (the only part using Groq).
+- **Vision (Groq)** — send images (base64 data URI or public URL) in chat messages; every request containing an image is served by a Groq vision model (`GROQ_VISION_MODEL`), never OpenRouter.
+- **Audio transcription** — Groq Whisper (`whisper-large-v3-turbo`) speech-to-text.
 - **Web search tool** — the agent can search the web via Google Custom Search.
 - **CORS open** — works directly from browser JavaScript.
 - **Rate limited** (per-IP, in-memory) so the free tier stays fair.
@@ -67,11 +67,13 @@ curl https://api.aharbot.qzz.io/v1/chat/completions \
 | Variable | Required | Description |
 |---|---|---|
 | `OPENROUTER_API_KEYS` | ✅ | Comma-separated OpenRouter keys (`sk-or-v1-...`, from [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys)). Rotated automatically: key1, key2, ... keyN, then loops back to key1. Failover skips dead keys. A single `OPENROUTER_API_KEY` also works. |
-| `GROQ_API_KEY` | ⚠️ | Only needed for **audio transcription** (Whisper). Not required for chat/vision. |
+| `GROQ_API_KEY` | ✅ | Required for **image understanding** and **audio transcription**. |
 | `GOOGLE_API_KEY` | ❌ | Needed only for the agent's `web_search` tool. |
 | `GOOGLE_CSE_ID` | ❌ | Needed only for the agent's `web_search` tool. |
 | `DEFAULT_MODEL` | ❌ | Default `openrouter/free`. Set to a specific free model id (e.g. `meta-llama/llama-3.3-70b-instruct:free`) to pin it. |
-| `VISION_MODEL` | ❌ | Free vision model used for image requests. If empty, the first free vision model on OpenRouter is auto-picked. |
+| `GROQ_VISION_MODEL` | ❌ | Groq model used for every image request. Default `qwen/qwen3.8-27b`. |
+| `GROQ_VISION_FALLBACKS` | ❌ | Comma-separated backup Groq vision models tried if the main one is unavailable or rate limited. Default `qwen/qwen3.6-27b,meta-llama/llama-4-scout-17b-16e-instruct`. |
+| `GROQ_REASONING_FORMAT` | ❌ | Optional (`hidden`, `parsed` or `raw`) — sent to Groq as `reasoning_format` to control Qwen thinking output. |
 | `GROQ_WHISPER_MODEL` | ❌ | Default `whisper-large-v3-turbo` |
 | `AGENT_MODEL` | ❌ | Default `ahari`. Any alias or free model id; must support tool calling. |
 | `FALLBACK_MODELS` | ❌ | Comma-separated backup model ids OpenRouter tries if the main model fails. |
@@ -111,10 +113,10 @@ uvicorn app.main:app --port 8000
 
 | Model name | Backend |
 |---|---|
-| `ahari` (default) | `DEFAULT_MODEL` (default `openrouter/free`) — chat, tool calling; images auto-routed to a free vision model |
-| `ahari-vision` | Best available free vision model |
+| `ahari` (default) | `DEFAULT_MODEL` (default `openrouter/free`) — chat, tool calling; any request with an image is routed to Groq vision |
+| `ahari-vision` | Groq vision model (`GROQ_VISION_MODEL`) |
 | `<provider>/<model>:free` | Any free OpenRouter model directly, e.g. `meta-llama/llama-3.3-70b-instruct:free` — list them with `GET /v1/models` |
-| `groq/<model>` | Any Groq model directly (chat passthrough; Groq is mainly used for audio) |
+| `groq/<model>` | Any Groq model directly, e.g. `groq/qwen/qwen3.8-27b` |
 | unknown bare name (e.g. `gpt-4o`) | Routes to the default free model. Paid OpenRouter models are rejected with HTTP 400 |
 
 ---
@@ -254,7 +256,7 @@ const reader = res.body.getReader();
 
 ## 🖼️ Vision (image input)
 
-Send a base64 data URI or a public image URL (the request is routed to a free vision-capable model):
+Send a base64 data URI or a public image URL (the request is served by a Groq vision model):
 
 ```python
 import base64
@@ -276,7 +278,7 @@ resp = client.chat.completions.create(
 print(resp.choices[0].message.content)
 ```
 
-> Any request containing an image is automatically routed to a free vision model. Use `ahari-vision` or a specific vision model id to choose explicitly.
+> Any request containing an image is automatically served by Groq (`GROQ_VISION_MODEL`), whatever `model` you send. To pick a specific Groq model, use `groq/<model>`.
 
 ---
 
@@ -376,7 +378,7 @@ for line in r.iter_lines():
 ```
 ├── app/
 │   ├── main.py        # FastAPI app — all endpoints
-│   ├── providers.py   # OpenRouter (rotated keys) + Groq Whisper, model routing
+│   ├── providers.py   # OpenRouter (rotated keys, text) + Groq (vision, Whisper), model routing
 │   ├── keys.py        # KeyRing: round-robin rotation + failover + cooldown
 │   ├── tools.py       # terminal / file / web-search tools + sandbox
 │   └── agent.py       # autonomous tool-calling agent loop

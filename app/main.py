@@ -17,7 +17,7 @@ from .providers import keyring
 
 app = FastAPI(
     title="AharAPI — Free Universal AI API",
-    description="OpenAI-compatible free AI API powered by OpenRouter free models (rotated keys), tool calling, vision, audio transcription and a terminal sandbox.",
+    description="OpenAI-compatible free AI API text chat on OpenRouter free models (rotated keys), image understanding + audio transcription on Groq, tool calling and a terminal sandbox.",
     version="1.0.0",
 )
 
@@ -112,7 +112,7 @@ footer{margin-top:32px;padding-top:16px;border-top:1px solid #30363d;color:#8b94
 <p>OpenAI-compatible. No API key needed. Free for everyone.</p>
 <h2>Endpoints</h2>
 <ul>
-<li><code>POST /v1/chat/completions</code> — chat, streaming, tool calling, vision</li>
+<li><code>POST /v1/chat/completions</code> — chat, streaming, tool calling, vision (Groq)</li>
 <li><code>POST /v1/agent/run</code> — autonomous agent with terminal + file tools</li>
 <li><code>POST /v1/audio/transcriptions</code> — speech to text</li>
 <li><code>GET /v1/models</code> — available models</li>
@@ -141,6 +141,7 @@ async def status():
             "openrouter_keys": keyring.count,
             "openrouter": keyring.status(),
             "default_model": providers.DEFAULT_MODEL,
+            "vision_model": f"groq:{providers.GROQ_VISION_MODEL}",
             "groq": bool(os.environ.get("GROQ_API_KEY")),
             "web_search": bool(os.environ.get("GOOGLE_API_KEY") and os.environ.get("GOOGLE_CSE_ID")),
         },
@@ -181,11 +182,11 @@ async def chat_completions(req: ChatRequest):
         return JSONResponse(status_code=400, content={"error": {"message": str(exc), "type": "invalid_request_error"}})
 
     kwargs = dict(tools=req.tools or None, temperature=req.temperature, max_tokens=req.max_tokens)
-    if provider == "openrouter":  # extra OpenAI params OpenRouter understands
-        kwargs["extra"] = {
-            "top_p": req.top_p, "tool_choice": req.tool_choice if req.tools else None,
-            "seed": req.seed, "stop": req.stop, "response_format": req.response_format,
-        }
+    # extra OpenAI params understood by both OpenRouter and Groq
+    kwargs["extra"] = {
+        "top_p": req.top_p, "tool_choice": req.tool_choice if req.tools else None,
+        "seed": req.seed, "stop": req.stop, "response_format": req.response_format,
+    }
     gen = providers.chat_stream(provider, model, req.messages, **kwargs)
 
     if req.stream:

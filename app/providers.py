@@ -1,4 +1,6 @@
-"""Providers: OpenRouter (rotated keys, free models) + Groq (Whisper audio / optional chat).
+"""Providers: OpenRouter (rotated keys, free text models) + Groq (image understanding, Whisper audio).
+
+All image/vision requests are served by Groq. OpenRouter is used for text-only chat.
 
 OpenRouter speaks the OpenAI protocol natively, so requests and streamed chunks
 are passed through with almost no conversion. Every provider yields plain
@@ -18,8 +20,16 @@ OPENROUTER_BASE_URL = os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.
 # "openrouter/free" is OpenRouter's free-models router: it picks an available free model per request.
 # Set DEFAULT_MODEL to any specific free id (e.g. "meta-llama/llama-3.3-70b-instruct:free") to pin one.
 DEFAULT_MODEL = os.environ.get("DEFAULT_MODEL", "openrouter/free")
-# Optional: pin the model used for image requests. Otherwise the first free vision model is auto-picked.
-VISION_MODEL = os.environ.get("VISION_MODEL", "")
+# Image understanding runs ONLY on Groq. Model used for every request that contains an image.
+GROQ_VISION_MODEL = os.environ.get("GROQ_VISION_MODEL") or "qwen/qwen3.8-27b"
+# Comma-separated backup Groq vision models, tried in order if the main one is unavailable / rate limited.
+GROQ_VISION_FALLBACKS = [
+    m.strip()
+    for m in os.environ.get("GROQ_VISION_FALLBACKS", "qwen/qwen3.6-27b,meta-llama/llama-4-scout-17b-16e-instruct").split(",")
+    if m.strip() and m.strip() != GROQ_VISION_MODEL
+]
+# Optional: Qwen reasoning models on Groq accept reasoning_format ("hidden" | "parsed" | "raw").
+GROQ_REASONING_FORMAT = os.environ.get("GROQ_REASONING_FORMAT", "")
 # Optional comma-separated backups tried by OpenRouter if the main model errors.
 FALLBACK_MODELS = [m.strip() for m in os.environ.get("FALLBACK_MODELS", "").split(",") if m.strip()]
 # Safety: this API is public + keyless, so only FREE models are allowed unless you opt in.
@@ -58,7 +68,7 @@ _models_cache = {"ts": 0.0, "data": []}
 
 
 async def list_free_models(force=False):
-    """Return [{"id": str, "vision": bool}], vision models first. Cached."""
+    """Return [{"id": str}] of free OpenRouter text models. Cached."""
     now = time.time()
     if not force and _models_cache["data"] and now - _models_cache["ts"] < MODELS_CACHE_TTL:
         return _models_cache["data"]
@@ -77,20 +87,10 @@ async def list_free_models(force=False):
         except (TypeError, ValueError):
             is_free = False
         if is_free or str(m.get("id", "")).endswith(":free"):
-            mods = (m.get("architecture") or {}).get("input_modalities") or []
-            free.append({"id": m["id"], "vision": "image" in mods})
-    free.sort(key=lambda x: (not x["vision"], x["id"]))
+            free.append({"id": m["id"]})
+    free.sort(key=lambda x: x["id"])
     _models_cache.update(ts=now, data=free)
     return free
-
-
-async def pick_vision_model():
-    if VISION_MODEL:
-        return VISION_MODEL
-    for m in await list_free_models():
-        if m["vision"]:
-            return m["id"]
-    return DEFAULT_MODEL
 
 
 # ---------------------------------------------------------------------------
@@ -105,27 +105,32 @@ VISION_ALIASES = {"ahari-vision", "vision"}
 
 
 async def resolve_model(model, has_image=False):
-    """Return "provider:model_id". Raises ModelNotAllowed for paid models."""
+    """Return "provider:model_id". Raises ModelNotAllowed for paid models.
+
+    Any request that contains an image is served by Groq (GROQ_VISION_MODEL),
+    never by OpenRouter. An explicit ``groq/<model>`` choice is respected.
+    """
     model = (model or "ahari").strip()
     low = model.lower()
 
-    if low in VISION_ALIASES or (low in DEFAULT_ALIASES and has_image):
-        return f"openrouter:{await pick_vision_model()}"
-    if low in DEFAULT_ALIASES:
-        return f"openrouter:{DEFAULT_MODEL}"
-
     if low.startswith(("groq/", "groq:")):
         return "groq:" + model[5:]
+
+    if low in VISION_ALIASES or has_image:
+        return f"groq:{GROQ_VISION_MODEL}"
+
+    if low in DEFAULT_ALIASES:
+        return f"openrouter:{DEFAULT_MODEL}"
 
     if low.startswith("openrouter:"):
         model = model.split(":", 1)[1]
     elif low.startswith(("ollama/", "ollama:")):
         # legacy clients that still ask for Ollama models
-        return f"openrouter:{await pick_vision_model() if has_image else DEFAULT_MODEL}"
+        return f"openrouter:{DEFAULT_MODEL}"
 
     if "/" not in model:
         # unknown bare name -> default free model
-        return f"openrouter:{await pick_vision_model() if has_image else DEFAULT_MODEL}"
+        return f"openrouter:{DEFAULT_MODEL}"
 
     if not ALLOW_PAID_MODELS and model != "openrouter/free" and not model.endswith(":free"):
         free_ids = {m["id"] for m in await list_free_models()}
@@ -150,15 +155,17 @@ def has_image_content(messages):
 async def available_models():
     data = [
         {"id": "ahari", "object": "model", "owned_by": "ahari",
-         "description": f"Default free model ({DEFAULT_MODEL}) — chat, tools; images auto-routed to a vision model"},
+         "description": f"Default free model ({DEFAULT_MODEL}) — chat, tools; any request with an image is routed to Groq vision ({GROQ_VISION_MODEL})"},
         {"id": "ahari-vision", "object": "model", "owned_by": "ahari",
-         "description": "Best available free vision model"},
+         "description": f"Image understanding via Groq ({GROQ_VISION_MODEL})"},
+        {"id": f"groq/{GROQ_VISION_MODEL}", "object": "model", "owned_by": "groq", "vision": True,
+         "description": "Groq vision model (image + text input, tool calling)"},
         {"id": f"groq/{GROQ_WHISPER_MODEL}", "object": "model", "owned_by": "groq",
          "description": "Audio transcription only (Whisper via Groq)"},
     ]
     for m in await list_free_models():
         data.append({"id": m["id"], "object": "model", "owned_by": "openrouter",
-                     "vision": m["vision"], "description": "Free model on OpenRouter"})
+                     "description": "Free text model on OpenRouter"})
     return {"object": "list", "data": data}
 
 
@@ -300,25 +307,85 @@ def get_groq_client():
     return _groq_client
 
 
+def _prepare_groq_messages(messages):
+    """Clean messages and convert Responses-API style image parts to Chat Completions format."""
+    out = []
+    for m in _clean_messages(messages):
+        c = m.get("content")
+        if isinstance(c, list):
+            parts = []
+            for part in c:
+                if not isinstance(part, dict):
+                    parts.append(part)
+                    continue
+                t = part.get("type")
+                if t == "input_text":
+                    parts.append({"type": "text", "text": part.get("text", "")})
+                elif t == "input_image":
+                    img = part.get("image_url")
+                    url = img.get("url") if isinstance(img, dict) else img
+                    parts.append({"type": "image_url", "image_url": {"url": url}})
+                else:
+                    parts.append(part)
+            m = {**m, "content": parts}
+        out.append(m)
+    return out
+
+
+def _groq_status(exc):
+    return getattr(exc, "status_code", None)
+
+
+def _groq_can_fallback(exc):
+    """True if trying another Groq model could help (model missing / rate limited / server error)."""
+    code = _groq_status(exc)
+    if code in (404, 408, 429) or (isinstance(code, int) and code >= 500):
+        return True
+    return code in (400, 403) and "model" in str(exc).lower()
+
+
 async def groq_chat(model, messages, tools=None, temperature=None, max_tokens=None, extra=None):
-    """Chat with Groq. Yields OpenAI-style chunk dicts (same shape as openrouter_chat)."""
+    """Chat with Groq (also used for ALL image understanding).
+
+    Yields OpenAI-style chunk dicts (same shape as openrouter_chat). For the
+    configured vision model, GROQ_VISION_FALLBACKS are tried in order if the
+    model is unavailable or rate limited before any output was streamed.
+    """
     client = get_groq_client()
-    kwargs = dict(model=model, messages=_clean_messages(messages), stream=True)
+    models = [model]
+    if model == GROQ_VISION_MODEL:
+        models += GROQ_VISION_FALLBACKS
+
+    base = dict(messages=_prepare_groq_messages(messages), stream=True)
     if tools:
-        kwargs["tools"] = tools
+        base["tools"] = tools
     if temperature is not None:
-        kwargs["temperature"] = temperature
+        base["temperature"] = temperature
     if max_tokens is not None:
-        kwargs["max_tokens"] = max_tokens
-    try:
-        stream = await client.chat.completions.create(**kwargs)
-        async for chunk in stream:
-            obj = chunk.model_dump()
-            if not obj.get("usage") and getattr(chunk, "x_groq", None) and getattr(chunk.x_groq, "usage", None):
-                obj["usage"] = chunk.x_groq.usage.model_dump()
-            yield obj
-    except Exception as exc:
-        raise ProviderError(f"Groq error: {exc}") from exc
+        base["max_tokens"] = max_tokens
+    for k, v in (extra or {}).items():
+        if v is not None:
+            base[k] = v
+    if GROQ_REASONING_FORMAT and "reasoning_format" not in base:
+        base["reasoning_format"] = GROQ_REASONING_FORMAT
+
+    last_exc = None
+    for mid in models:
+        started = False
+        try:
+            stream = await client.chat.completions.create(model=mid, **base)
+            async for chunk in stream:
+                obj = chunk.model_dump()
+                if not obj.get("usage") and getattr(chunk, "x_groq", None) and getattr(chunk.x_groq, "usage", None):
+                    obj["usage"] = chunk.x_groq.usage.model_dump()
+                started = True
+                yield _normalize_chunk(obj)
+            return
+        except Exception as exc:
+            last_exc = exc
+            if started or not _groq_can_fallback(exc):
+                raise ProviderError(f"Groq error: {exc}") from exc
+    raise ProviderError(f"Groq error (all vision models failed): {last_exc}") from last_exc
 
 
 async def groq_transcribe(file_bytes, filename, model=None, response_format="json", language=None, temperature=0.0):
