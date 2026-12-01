@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AharAPI — Free Universal AI API · Docs</title>
+<meta name="description" content="Free, keyless, OpenAI-compatible API: chat, streaming, tool calling, vision, image generation, audio transcription and a terminal sandbox agent.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚡</text></svg>">
+<style>
+:root{
+  --bg:#f7f8fa;--panel:#ffffff;--panel2:#f0f2f5;--text:#1a2030;--muted:#5b6578;--line:#dde1e8;
+  --accent:#2563eb;--accent2:#7c3aed;--ok:#16a34a;--warn:#d97706;--code:#0f172a;--codetext:#e2e8f0;--chip:#e8edf7;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0b0f17;--panel:#121826;--panel2:#171f30;--text:#e6eaf2;--muted:#93a0b8;--line:#253047;
+  --accent:#60a5fa;--accent2:#a78bfa;--ok:#4ade80;--warn:#fbbf24;--code:#080c14;--codetext:#e2e8f0;--chip:#1c2640;}}
+:root[data-theme="dark"]{
+  --bg:#0b0f17;--panel:#121826;--panel2:#171f30;--text:#e6eaf2;--muted:#93a0b8;--line:#253047;
+  --accent:#60a5fa;--accent2:#a78bfa;--ok:#4ade80;--warn:#fbbf24;--code:#080c14;--codetext:#e2e8f0;--chip:#1c2640;}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:76px}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.88em;background:var(--chip);padding:.12em .42em;border-radius:6px}
+header.top{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:14px;padding:12px 20px;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.brand{font-weight:800;font-size:1.1rem;letter-spacing:-.01em;color:var(--text)}
+.brand span{background:linear-gradient(90deg,var(--accent),var(--accent2));-webkit-background-clip:text;background-clip:text;color:transparent}
+.spacer{flex:1}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:.8rem;padding:4px 10px;border-radius:999px;background:var(--panel2);border:1px solid var(--line);color:var(--muted)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}.dot.ok{background:var(--ok)}.dot.bad{background:#ef4444}
+button.icon{border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:8px;padding:6px 10px;cursor:pointer;font:inherit;font-size:.85rem}
+#menu{display:none}
+.layout{display:grid;grid-template-columns:250px minmax(0,1fr);max-width:1240px;margin:0 auto}
+nav.side{position:sticky;top:58px;align-self:start;height:calc(100vh - 58px);overflow:auto;padding:22px 14px 40px 20px;border-right:1px solid var(--line)}
+nav.side h6{margin:18px 0 6px;font-size:.72rem;text-transform:uppercase;letter-spacing:.09em;color:var(--muted)}
+nav.side a{display:block;padding:5px 10px;border-radius:8px;color:var(--text);font-size:.92rem}
+nav.side a:hover{background:var(--panel2);text-decoration:none}
+nav.side a.active{background:var(--chip);color:var(--accent);font-weight:600}
+main{padding:34px 28px 80px;min-width:0}
+.hero{padding:34px;border-radius:20px;border:1px solid var(--line);background:radial-gradient(1200px 300px at 0% 0%,color-mix(in srgb,var(--accent) 16%,transparent),transparent),radial-gradient(900px 300px at 100% 0%,color-mix(in srgb,var(--accent2) 16%,transparent),transparent),var(--panel)}
+.hero h1{margin:0 0 8px;font-size:clamp(1.8rem,4vw,2.6rem);letter-spacing:-.02em;line-height:1.15}
+.hero p{margin:0 0 18px;color:var(--muted);max-width:62ch;font-size:1.05rem}
+.badges{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:20px}
+.badges .pill{color:var(--text)}
+.baseurl{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 14px;border-radius:12px;background:var(--code);color:var(--codetext);font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.95rem}
+.baseurl b{color:#93c5fd;font-weight:600}
+.baseurl button{margin-left:auto}
+section{padding-top:46px}
+h2{font-size:1.65rem;letter-spacing:-.015em;margin:0 0 6px}
+h3{font-size:1.1rem;margin:26px 0 8px}
+.lead{color:var(--muted);margin:0 0 16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;margin-top:18px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+.card h4{margin:0 0 4px;font-size:1rem}.card p{margin:0;color:var(--muted);font-size:.92rem}
+table{width:100%;border-collapse:collapse;font-size:.92rem;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;display:block;overflow-x:auto}
+th,td{text-align:left;padding:9px 13px;border-bottom:1px solid var(--line);vertical-align:top}
+th{background:var(--panel2);font-size:.78rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);white-space:nowrap}
+tr:last-child td{border-bottom:0}
+.method{font:700 .72rem ui-monospace,Menlo,monospace;padding:3px 7px;border-radius:6px;margin-right:8px}
+.get{background:#dcfce7;color:#166534}.post{background:#dbeafe;color:#1e40af}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .get{background:#14532d;color:#bbf7d0}:root:not([data-theme="light"]) .post{background:#1e3a8a;color:#bfdbfe}}
+:root[data-theme="dark"] .get{background:#14532d;color:#bbf7d0}:root[data-theme="dark"] .post{background:#1e3a8a;color:#bfdbfe}
+.endpoint{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:10px 14px;border:1px solid var(--line);background:var(--panel);border-radius:12px;font-family:ui-monospace,Menlo,monospace;font-size:.92rem;margin:12px 0}
+.code{border-radius:14px;overflow:hidden;background:var(--code);border:1px solid var(--line);margin:12px 0}
+.tabs{display:flex;gap:2px;overflow-x:auto;padding:8px 8px 0;background:#0d1322}
+.tabs button{border:0;background:transparent;color:#8da0c0;padding:7px 13px;border-radius:8px 8px 0 0;cursor:pointer;font:600 .82rem system-ui}
+.tabs button.on{background:var(--code);color:#fff}
+.tabs .cp{margin-left:auto;color:#8da0c0}
+.code pre{margin:0;padding:16px 18px;overflow-x:auto;color:var(--codetext);font:.86rem/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;tab-size:2}
+.note{border-left:4px solid var(--accent);background:var(--panel);border:1px solid var(--line);border-left-width:4px;border-radius:10px;padding:11px 15px;margin:14px 0;color:var(--text);font-size:.94rem}
+.note.warn{border-left-color:var(--warn)}.note.ok{border-left-color:var(--ok)}
+.models-wrap h3{margin-top:18px}
+footer{margin-top:60px;padding-top:20px;border-top:1px solid var(--line);color:var(--muted);font-size:.9rem;display:flex;gap:10px;flex-wrap:wrap;justify-content:space-between}
+@media (max-width:900px){
+  .layout{grid-template-columns:1fr}
+  nav.side{position:fixed;inset:58px 0 0 0;height:auto;background:var(--bg);z-index:15;display:none;border-right:0}
+  nav.side.open{display:block}
+  #menu{display:inline-block}
+  main{padding:24px 16px 70px}.hero{padding:22px}
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <button class="icon" id="menu" aria-label="Menu">☰</button>
+  <a class="brand" href="#top">⚡ <span>AharAPI</span></a>
+  <span class="pill" id="health"><i class="dot"></i><span>checking…</span></span>
+  <div class="spacer"></div>
+  <a class="pill" href="/v1/models">/v1/models</a>
+  <button class="icon" id="theme" aria-label="Toggle theme">◐</button>
+</header>
+
+<div class="layout">
+<nav class="side" id="side">
+  <h6>Start</h6>
+  <a href="#overview">Overview</a>
+  <a href="#quickstart">Quickstart</a>
+  <a href="#models">Models</a>
+  <h6>Endpoints</h6>
+  <a href="#chat">Chat completions</a>
+  <a href="#streaming">Streaming</a>
+  <a href="#tools">Tool calling</a>
+  <a href="#vision">Vision</a>
+  <a href="#images">Image generation</a>
+  <a href="#audio">Audio transcription</a>
+  <a href="#agent">Agent &amp; sandbox</a>
+  <a href="#files">Files</a>
+  <h6>Reference</h6>
+  <a href="#reference">All endpoints</a>
+  <a href="#limits">Limits &amp; errors</a>
+  <a href="#rotation">Key rotation</a>
+  <a href="#selfhost">Self-host</a>
+</nav>
+
+<main id="top">
+<div class="hero">
+  <div class="badges">
+    <span class="pill">OpenAI-compatible</span><span class="pill">No API key</span><span class="pill">Free</span>
+    <span class="pill">Streaming</span><span class="pill">Tool calling</span><span class="pill">Vision</span>
+    <span class="pill">Images</span><span class="pill">Audio</span><span class="pill">Terminal agent</span>
+  </div>
+  <h1>One free API for every AI task.</h1>
+  <p>Chat, streaming, tool calling, image understanding, image generation, speech-to-text and an autonomous agent with a terminal sandbox. Works from any language that can send HTTP, with no signup and no key.</p>
+  <div class="baseurl"><span>Base URL</span><b id="base">__BASE__/v1</b><button class="icon" data-copy="__BASE__/v1">Copy</button></div>
+</div>
+
+<section id="overview">
+  <h2>Overview</h2>
+  <p class="lead">Point any OpenAI SDK at the base URL above and use any string as the API key (it is ignored).</p>
+  <div class="grid">
+    <div class="card"><h4>💬 Chat &amp; streaming</h4><p>Token-by-token SSE streaming, reasoning tokens as <code>reasoning_content</code>.</p></div>
+    <div class="card"><h4>🛠️ Tool calling</h4><p>Standard OpenAI <code>tools</code> on every text model.</p></div>
+    <div class="card"><h4>👁️ Vision</h4><p>Send images by URL or base64; served by Groq vision models.</p></div>
+    <div class="card"><h4>🎨 Image generation</h4><p>NVIDIA Cosmos3 Nano, returns a public JPEG link.</p></div>
+    <div class="card"><h4>🎙️ Audio</h4><p>Whisper speech-to-text, OpenAI-compatible.</p></div>
+    <div class="card"><h4>🤖 Agent</h4><p>Runs shell commands, creates files and gives you download links.</p></div>
+  </div>
+</section>
+
+<section id="quickstart">
+  <h2>Quickstart</h2>
+  <p class="lead">Your first request, in any language.</p>
+  <div class="code" data-snip="chat"></div>
+  <div class="note ok">The same request works with the official <code>openai</code> libraries for Python, Node.js, Java, Go, .NET, Ruby and more. Just change <code>base_url</code>.</div>
+</section>
+
+<section id="models">
+  <h2>Models</h2>
+  <p class="lead">Live list from <code>GET /v1/models</code>. Pass any id as <code>model</code>.</p>
+  <div class="models-wrap" id="models-live"><div class="note">Loading models…</div></div>
+  <h3>Aliases and routing</h3>
+  <table>
+    <tr><th>You send</th><th>Goes to</th></tr>
+    <tr><td><code>ahari</code>, <code>gpt-4o</code>, any unknown bare name</td><td>Default free model (OpenRouter free router)</td></tr>
+    <tr><td><code>minimax</code>, <code>deepseek</code>, <code>glm</code>, <code>gonka/&lt;id&gt;</code></td><td>Gonka models</td></tr>
+    <tr><td>Exact NVIDIA id, or <code>nim/&lt;short name&gt;</code> (e.g. <code>nim/glm-5.3-flash</code>)</td><td>NVIDIA NIM models</td></tr>
+    <tr><td><code>groq/&lt;model&gt;</code></td><td>A Groq model directly</td></tr>
+    <tr><td>Any request containing an image, or <code>ahari-vision</code></td><td>Groq vision model</td></tr>
+    <tr><td><code>&lt;provider&gt;/&lt;model&gt;:free</code></td><td>That OpenRouter free model</td></tr>
+  </table>
+</section>
+
+<section id="chat">
+  <h2>Chat completions</h2>
+  <div class="endpoint"><span class="method post">POST</span>/v1/chat/completions</div>
+  <p class="lead">OpenAI-compatible. Supports <code>messages</code>, <code>temperature</code>, <code>max_tokens</code>, <code>top_p</code>, <code>stop</code>, <code>seed</code>, <code>response_format</code>, <code>tools</code>, <code>tool_choice</code> and <code>stream</code>.</p>
+  <div class="code" data-snip="chat-model"></div>
+</section>
+
+<section id="streaming">
+  <h2>Streaming</h2>
+  <p class="lead">Set <code>"stream": true</code> to receive Server-Sent Events. Reasoning models stream <code>delta.reasoning_content</code> before the answer.</p>
+  <div class="code" data-snip="stream"></div>
+</section>
+
+<section id="tools">
+  <h2>Tool calling</h2>
+  <p class="lead">Pass OpenAI-style <code>tools</code>; run the function yourself and send the result back with a <code>tool</code> message. Pick a model that supports tools.</p>
+  <div class="code" data-snip="tools"></div>
+</section>
+
+<section id="vision">
+  <h2>Vision (image input)</h2>
+  <p class="lead">Send an image as a public URL or a base64 data URI. Any request containing an image is served by Groq vision, whatever <code>model</code> you send.</p>
+  <div class="code" data-snip="vision"></div>
+</section>
+
+<section id="images">
+  <h2>Image generation</h2>
+  <div class="endpoint"><span class="method post">POST</span>/v1/images/generations</div>
+  <p class="lead">Powered by NVIDIA Cosmos3 Nano. Returns a public link to a JPEG (invisible SynthID watermark added by NVIDIA).</p>
+  <div class="code" data-snip="image"></div>
+  <table>
+    <tr><th>Field</th><th>Description</th></tr>
+    <tr><td><code>prompt</code></td><td>Required.</td></tr>
+    <tr><td><code>negative_prompt</code></td><td>What to avoid.</td></tr>
+    <tr><td><code>n</code></td><td>1 to 4 images (default 1).</td></tr>
+    <tr><td><code>size</code></td><td>OpenAI-style, e.g. <code>1024x1024</code> uses the 720 tier; <code>512x512</code> or smaller uses 480.</td></tr>
+    <tr><td><code>resolution</code></td><td>Cosmos native: <code>"480"</code> or <code>"720"</code> (overrides <code>size</code>).</td></tr>
+    <tr><td><code>seed</code>, <code>steps</code></td><td>Optional (<code>steps</code> = <code>num_inference_steps</code>).</td></tr>
+    <tr><td><code>response_format</code></td><td><code>url</code> (default) or <code>b64_json</code>.</td></tr>
+  </table>
+  <div class="note warn">Prompts can be rejected by NVIDIA's safety filters. Generation can take a while; use <code>"resolution":"480"</code> for faster results.</div>
+</section>
+
+<section id="audio">
+  <h2>Audio transcription</h2>
+  <div class="endpoint"><span class="method post">POST</span>/v1/audio/transcriptions</div>
+  <p class="lead">Whisper (<code>whisper-large-v3-turbo</code>) via multipart upload. Optional: <code>language</code>, <code>temperature</code>, <code>response_format</code> (<code>json</code>, <code>verbose_json</code>, <code>text</code>).</p>
+  <div class="code" data-snip="audio"></div>
+</section>
+
+<section id="agent">
+  <h2>Agent &amp; terminal sandbox</h2>
+  <div class="endpoint"><span class="method post">POST</span>/v1/agent/run</div>
+  <p class="lead">An autonomous agent that can run shell commands, write and read files, generate images, search the web and give you download links. Streams events; set <code>"stream": false</code> for one JSON response.</p>
+  <div class="code" data-snip="agent"></div>
+  <table>
+    <tr><th>Event</th><th>Meaning</th></tr>
+    <tr><td><code>tool</code></td><td>The agent is calling a tool (name and arguments).</td></tr>
+    <tr><td><code>tool_result</code></td><td>The tool's result.</td></tr>
+    <tr><td><code>delta</code></td><td>Final answer text.</td></tr>
+    <tr><td><code>done</code></td><td>Finished: content, usage, steps, executed tools.</td></tr>
+  </table>
+  <h3>Agent tools</h3>
+  <table>
+    <tr><th>Tool</th><th>What it does</th></tr>
+    <tr><td><code>terminal</code></td><td>Run any shell command in the sandbox (with timeout).</td></tr>
+    <tr><td><code>write_file</code> · <code>read_file</code> · <code>list_files</code></td><td>Work with files in the sandbox.</td></tr>
+    <tr><td><code>serve_file</code></td><td>Create a public link to a sandbox file.</td></tr>
+    <tr><td><code>generate_image</code></td><td>Create an image with Cosmos3 Nano and return its link.</td></tr>
+    <tr><td><code>web_search</code></td><td>Google Custom Search (when configured).</td></tr>
+  </table>
+</section>
+
+<section id="files">
+  <h2>Files</h2>
+  <div class="endpoint"><span class="method get">GET</span>/files/{path}</div>
+  <p class="lead">Public links to files created by the agent or the image endpoint. Add <code>?download=1</code> to force a download.</p>
+</section>
+
+<section id="reference">
+  <h2>All endpoints</h2>
+  <table>
+    <tr><th>Endpoint</th><th>Description</th></tr>
+    <tr><td><span class="method get">GET</span><code>/health</code></td><td>Health check.</td></tr>
+    <tr><td><span class="method get">GET</span><code>/v1/models</code></td><td>List models.</td></tr>
+    <tr><td><span class="method get">GET</span><code>/v1/status</code></td><td>Provider status and key rotation (keys are masked).</td></tr>
+    <tr><td><span class="method post">POST</span><code>/v1/chat/completions</code></td><td>Chat, streaming, tools, vision.</td></tr>
+    <tr><td><span class="method post">POST</span><code>/v1/images/generations</code></td><td>Image generation.</td></tr>
+    <tr><td><span class="method post">POST</span><code>/v1/audio/transcriptions</code></td><td>Speech to text.</td></tr>
+    <tr><td><span class="method post">POST</span><code>/v1/agent/run</code></td><td>Autonomous agent.</td></tr>
+    <tr><td><span class="method get">GET</span><code>/files/{path}</code></td><td>Download generated files.</td></tr>
+    <tr><td><span class="method post">POST</span><code>/v1/admin/keys</code></td><td>Add or remove provider keys at runtime (needs <code>ADMIN_TOKEN</code>).</td></tr>
+  </table>
+</section>
+
+<section id="limits">
+  <h2>Limits &amp; errors</h2>
+  <p class="lead">This is a free, shared service, so please be kind.</p>
+  <table>
+    <tr><th>Status</th><th>Meaning</th></tr>
+    <tr><td><code>400</code></td><td>Bad request, unknown model, or a paid model was requested.</td></tr>
+    <tr><td><code>429</code></td><td>Rate limit for your IP (default 120 requests/minute).</td></tr>
+    <tr><td><code>502</code></td><td>Every upstream provider key failed. Retry in a moment.</td></tr>
+  </table>
+  <div class="note">Errors in streams arrive as a final <code>data:</code> event containing an <code>error</code> object, followed by <code>[DONE]</code>.</div>
+</section>
+
+<section id="rotation">
+  <h2>Key rotation</h2>
+  <p class="lead">Behind the scenes every provider (OpenRouter, Gonka, NVIDIA, Groq) uses a pool of keys. Requests use the next key in turn, then loop back to the first. If a key is rejected, out of credit or rate-limited, the request is retried on the next key and the bad key rests for 30 seconds. Check <a href="/v1/status">/v1/status</a>.</p>
+</section>
+
+<section id="selfhost">
+  <h2>Self-host on Railway</h2>
+  <p class="lead">Fork the repo, deploy it on Railway and add your keys under <b>Settings → Variables</b>. Keys never leave the server.</p>
+  <table>
+    <tr><th>Variable</th><th>Purpose</th></tr>
+    <tr><td><code>OPENROUTER_API_KEYS</code></td><td>Comma-separated OpenRouter keys (free text models).</td></tr>
+    <tr><td><code>GONKA_API_KEYS</code></td><td>Comma-separated Gonka keys.</td></tr>
+    <tr><td><code>NVIDIA_API_KEYS</code></td><td>Comma-separated NVIDIA keys (chat models + image generation).</td></tr>
+    <tr><td><code>GROQ_API_KEYS</code></td><td>Comma-separated Groq keys (vision + audio).</td></tr>
+    <tr><td><code>GOOGLE_API_KEY</code>, <code>GOOGLE_CSE_ID</code></td><td>Optional, enables agent web search.</td></tr>
+    <tr><td><code>ADMIN_TOKEN</code></td><td>Optional, enables <code>/v1/admin/keys</code>.</td></tr>
+    <tr><td><code>RATE_LIMIT_PER_MIN</code></td><td>Per-IP limit, default 120.</td></tr>
+  </table>
+  <div class="note">Every key variable also accepts a single key (<code>GROQ_API_KEY</code>) or numbered keys (<code>GROQ_API_KEY_1</code>, <code>GROQ_API_KEY_2</code>, …). See the README for the full list.</div>
+</section>
+
+<footer>
+  <span>Powered by © 2026 <a href="https://izzidevelopers.qzz.io/">Izzi Developers</a></span>
+  <span>MIT licensed · free for everyone</span>
+</footer>
+</main>
+</div>
+
+<script>
+var BASE = "__BASE__";
+var V1 = BASE + "/v1";
+
+// ---------- code snippets (language tabs) ----------
+var S = {};
+S["chat"] = {
+  curl: 'curl ' + V1 + '/chat/completions \\\n  -H "Content-Type: application/json" \\\n  -d \'{"model":"ahari","messages":[{"role":"user","content":"Hello!"}]}\'',
+  Python: 'from openai import OpenAI\n\nclient = OpenAI(base_url="' + V1 + '", api_key="unused")\nresp = client.chat.completions.create(\n    model="ahari",\n    messages=[{"role": "user", "content": "Hello!"}],\n)\nprint(resp.choices[0].message.content)',
+  "Node.js": 'import OpenAI from "openai";\n\nconst client = new OpenAI({ baseURL: "' + V1 + '", apiKey: "unused" });\nconst resp = await client.chat.completions.create({\n  model: "ahari",\n  messages: [{ role: "user", content: "Hello!" }],\n});\nconsole.log(resp.choices[0].message.content);',
+  Go: 'payload, _ := json.Marshal(map[string]any{\n    "model": "ahari",\n    "messages": []map[string]string{{"role": "user", "content": "Hello!"}},\n})\nreq, _ := http.NewRequest("POST", "' + V1 + '/chat/completions", bytes.NewReader(payload))\nreq.Header.Set("Content-Type", "application/json")\nresp, _ := http.DefaultClient.Do(req)\ndefer resp.Body.Close()\nbody, _ := io.ReadAll(resp.Body)\nfmt.Println(string(body))',
+  Java: 'HttpClient http = HttpClient.newHttpClient();\nString json = "{\\"model\\":\\"ahari\\",\\"messages\\":[{\\"role\\":\\"user\\",\\"content\\":\\"Hello!\\"}]}";\nHttpRequest req = HttpRequest.newBuilder()\n    .uri(URI.create("' + V1 + '/chat/completions"))\n    .header("Content-Type", "application/json")\n    .POST(HttpRequest.BodyPublishers.ofString(json))\n    .build();\nSystem.out.println(http.send(req, HttpResponse.BodyHandlers.ofString()).body());',
+  PHP: '$ch = curl_init("' + V1 + '/chat/completions");\ncurl_setopt_array($ch, [\n  CURLOPT_POST => true,\n  CURLOPT_RETURNTRANSFER => true,\n  CURLOPT_HTTPHEADER => ["Content-Type: application/json"],\n  CURLOPT_POSTFIELDS => json_encode([\n    "model" => "ahari",\n    "messages" => [["role" => "user", "content" => "Hello!"]],\n  ]),\n]);\necho curl_exec($ch);'
+};
+S["chat-model"] = {
+  curl: '# Gonka, NVIDIA, Groq and OpenRouter models all use the same endpoint\ncurl ' + V1 + '/chat/completions \\\n  -H "Content-Type: application/json" \\\n  -d \'{"model":"deepseek-ai/DeepSeek-V4-Flash-0731","messages":[{"role":"user","content":"Explain recursion in one line"}],"temperature":0.5}\'',
+  Python: 'resp = client.chat.completions.create(\n    model="nvidia/nemotron-3-ultra-550b-a55b",   # or "minimax", "glm", "ahari", ...\n    messages=[{"role": "user", "content": "Explain recursion in one line"}],\n    temperature=0.5,\n    max_tokens=300,\n)',
+  "Node.js": 'const resp = await client.chat.completions.create({\n  model: "zai-org/GLM-5.3-Flash",\n  messages: [{ role: "user", content: "Explain recursion in one line" }],\n  temperature: 0.5,\n});'
+};
+S["stream"] = {
+  curl: 'curl -N ' + V1 + '/chat/completions \\\n  -H "Content-Type: application/json" \\\n  -d \'{"model":"ahari","stream":true,"messages":[{"role":"user","content":"Tell me a fun fact"}]}\'',
+  Python: 'stream = client.chat.completions.create(\n    model="ahari",\n    messages=[{"role": "user", "content": "Write a haiku about APIs"}],\n    stream=True,\n)\nfor chunk in stream:\n    if chunk.choices:\n        print(chunk.choices[0].delta.content or "", end="", flush=True)',
+  "Node.js": 'const stream = await client.chat.completions.create({\n  model: "ahari",\n  messages: [{ role: "user", content: "Hello!" }],\n  stream: true,\n});\nfor await (const chunk of stream) {\n  process.stdout.write(chunk.choices[0]?.delta?.content ?? "");\n}',
+  "Browser JS": 'const res = await fetch("' + V1 + '/chat/completions", {\n  method: "POST",\n  headers: { "Content-Type": "application/json" },\n  body: JSON.stringify({ model: "ahari", stream: true, messages: [{ role: "user", content: "Hello!" }] }),\n});\nconst reader = res.body.getReader();\nconst dec = new TextDecoder();\nwhile (true) {\n  const { done, value } = await reader.read();\n  if (done) break;\n  for (const line of dec.decode(value).split("\\n")) {\n    if (line.startsWith("data: ") && line !== "data: [DONE]") {\n      const delta = JSON.parse(line.slice(6)).choices?.[0]?.delta?.content;\n      if (delta) document.body.append(delta);\n    }\n  }\n}'
+};
+S["tools"] = {
+  curl: 'curl ' + V1 + '/chat/completions \\\n  -H "Content-Type: application/json" \\\n  -d \'{\n    "model": "ahari",\n    "messages": [{"role":"user","content":"What is the weather in Paris?"}],\n    "tools": [{"type":"function","function":{\n      "name":"get_weather","description":"Get weather for a city",\n      "parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}}]\n  }\'',
+  Python: 'tools = [{\n    "type": "function",\n    "function": {\n        "name": "get_weather",\n        "description": "Get weather for a city",\n        "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]},\n    },\n}]\nresp = client.chat.completions.create(\n    model="ahari",\n    messages=[{"role": "user", "content": "What is the weather in Paris?"}],\n    tools=tools,\n)\ncall = resp.choices[0].message.tool_calls[0]\nprint(call.function.name, call.function.arguments)'
+};
+S["vision"] = {
+  curl: 'curl ' + V1 + '/chat/completions \\\n  -H "Content-Type: application/json" \\\n  -d \'{"model":"ahari","messages":[{"role":"user","content":[\n    {"type":"text","text":"What is in this image?"},\n    {"type":"image_url","image_url":{"url":"https://example.com/cat.png"}}]}]}\'',
+  Python: 'import base64\nb64 = base64.b64encode(open("cat.png", "rb").read()).decode()\n\nresp = client.chat.completions.create(\n    model="ahari",\n    messages=[{\n        "role": "user",\n        "content": [\n            {"type": "text", "text": "What is in this image?"},\n            {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}},\n        ],\n    }],\n)\nprint(resp.choices[0].message.content)'
+};
+S["image"] = {
+  curl: 'curl ' + V1 + '/images/generations \\\n  -H "Content-Type: application/json" \\\n  -d \'{"prompt":"a flying cat","size":"1024x1024"}\'\n# => {"data":[{"url":"' + BASE + '/files/images/<id>.jpg"}]}',
+  Python: 'img = client.images.generate(model="cosmos3-nano", prompt="a flying cat", size="1024x1024")\nprint(img.data[0].url)',
+  "Node.js": 'const img = await client.images.generate({ model: "cosmos3-nano", prompt: "a flying cat", size: "1024x1024" });\nconsole.log(img.data[0].url);'
+};
+S["audio"] = {
+  curl: 'curl ' + V1 + '/audio/transcriptions \\\n  -F "file=@meeting.m4a" \\\n  -F "model=whisper-large-v3-turbo"\n# => {"text": "..."}',
+  Python: 'with open("meeting.m4a", "rb") as f:\n    result = client.audio.transcriptions.create(model="whisper-large-v3-turbo", file=f)\nprint(result.text)',
+  "Node.js": 'import fs from "fs";\nconst result = await client.audio.transcriptions.create({\n  model: "whisper-large-v3-turbo",\n  file: fs.createReadStream("meeting.m4a"),\n});\nconsole.log(result.text);'
+};
+S["agent"] = {
+  curl: 'curl -N ' + V1 + '/agent/run \\\n  -H "Content-Type: application/json" \\\n  -d \'{"messages":[{"role":"user","content":"Create a Python script that prints the first 10 Fibonacci numbers, run it, and give me the download link"}]}\'',
+  Python: 'import requests\n\nr = requests.post("' + V1 + '/agent/run", json={\n    "stream": False,\n    "messages": [{"role": "user", "content": "Build a tiny HTML countdown page and give me the link"}],\n})\nprint(r.json()["content"])'
+};
+
+function renderSnip(el) {
+  var set = S[el.getAttribute("data-snip")];
+  var langs = Object.keys(set);
+  var tabs = document.createElement("div"); tabs.className = "tabs";
+  var pre = document.createElement("pre"); var code = document.createElement("code");
+  code.style.cssText = "background:none;padding:0;font-size:inherit;color:inherit";
+  pre.appendChild(code);
+  function pick(l) {
+    code.textContent = set[l];
+    Array.prototype.forEach.call(tabs.children, function (b) { b.classList.toggle("on", b.getAttribute("data-l") === l); });
+  }
+  langs.forEach(function (l) {
+    var b = document.createElement("button"); b.textContent = l; b.setAttribute("data-l", l);
+    b.onclick = function () { pick(l); }; tabs.appendChild(b);
+  });
+  var cp = document.createElement("button"); cp.className = "cp"; cp.textContent = "Copy";
+  cp.onclick = function () { copy(code.textContent, cp); }; tabs.appendChild(cp);
+  el.appendChild(tabs); el.appendChild(pre); pick(langs[0]);
+}
+function copy(text, btn) {
+  var done = function () { var t = btn.textContent; btn.textContent = "Copied ✓"; setTimeout(function () { btn.textContent = t; }, 1400); };
+  if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(done, done); }
+  else { var ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); } catch (e) {} ta.remove(); done(); }
+}
+Array.prototype.forEach.call(document.querySelectorAll("[data-snip]"), renderSnip);
+Array.prototype.forEach.call(document.querySelectorAll("[data-copy]"), function (b) { b.onclick = function () { copy(b.getAttribute("data-copy"), b); }; });
+
+// ---------- live models ----------
+fetch(V1 + "/models").then(function (r) { return r.json(); }).then(function (j) {
+  var groups = {}, names = { ahari: "AharAPI aliases", nvidia: "NVIDIA", gonka: "Gonka", groq: "Groq", openrouter: "OpenRouter (free)" };
+  (j.data || []).forEach(function (m) { (groups[m.owned_by] = groups[m.owned_by] || []).push(m); });
+  var host = document.getElementById("models-live"); host.textContent = "";
+  ["ahari", "gonka", "nvidia", "groq", "openrouter"].forEach(function (k) {
+    if (!groups[k]) return;
+    var h = document.createElement("h3"); h.textContent = (names[k] || k) + " · " + groups[k].length; host.appendChild(h);
+    var t = document.createElement("table");
+    var items = groups[k].slice(0, k === "openrouter" ? 40 : 100);
+    items.forEach(function (m) {
+      var tr = document.createElement("tr"), a = document.createElement("td"), b = document.createElement("td");
+      var c = document.createElement("code"); c.textContent = m.id; a.appendChild(c);
+      b.textContent = m.description || ""; tr.appendChild(a); tr.appendChild(b); t.appendChild(tr);
+    });
+    host.appendChild(t);
+    if (groups[k].length > items.length) { var p = document.createElement("p"); p.className = "lead"; p.textContent = "+ " + (groups[k].length - items.length) + " more in /v1/models"; host.appendChild(p); }
+  });
+}).catch(function () { document.getElementById("models-live").textContent = "Could not load models. Try /v1/models directly."; });
+
+// ---------- health ----------
+fetch(BASE + "/health").then(function (r) { return r.json(); }).then(function (j) {
+  var el = document.getElementById("health");
+  el.querySelector(".dot").className = "dot ok"; el.querySelector("span").textContent = "Online";
+}).catch(function () {
+  var el = document.getElementById("health");
+  el.querySelector(".dot").className = "dot bad"; el.querySelector("span").textContent = "Offline";
+});
+
+// ---------- theme, mobile menu, scroll-spy ----------
+var root = document.documentElement;
+try { var saved = localStorage.getItem("theme"); if (saved) root.setAttribute("data-theme", saved); } catch (e) {}
+document.getElementById("theme").onclick = function () {
+  var dark = root.getAttribute("data-theme") ? root.getAttribute("data-theme") === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  var next = dark ? "light" : "dark"; root.setAttribute("data-theme", next);
+  try { localStorage.setItem("theme", next); } catch (e) {}
+};
+var side = document.getElementById("side");
+document.getElementById("menu").onclick = function () { side.classList.toggle("open"); };
+Array.prototype.forEach.call(side.querySelectorAll("a"), function (a) { a.onclick = function () { side.classList.remove("open"); }; });
+var links = {}; Array.prototype.forEach.call(side.querySelectorAll("a"), function (a) { links[a.getAttribute("href").slice(1)] = a; });
+if ("IntersectionObserver" in window) {
+  var io = new IntersectionObserver(function (es) {
+    es.forEach(function (e) {
+      if (e.isIntersecting && links[e.target.id]) {
+        Object.keys(links).forEach(function (k) { links[k].classList.remove("active"); });
+        links[e.target.id].classList.add("active");
+      }
+    });
+  }, { rootMargin: "-20% 0px -70% 0px" });
+  Array.prototype.forEach.call(document.querySelectorAll("section[id]"), function (s) { io.observe(s); });
+}
+</script>
+</body>
+</html>

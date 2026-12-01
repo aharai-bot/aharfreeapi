@@ -71,7 +71,15 @@ curl https://api.aharbot.qzz.io/v1/chat/completions \
 | `GONKA_BASE_URL` | ❌ | Default `https://proxy.gonkabroker.com/v1` |
 | `GONKA_MODELS` | ❌ | Comma-separated Gonka model ids. Default `MiniMaxAI/MiniMax-M2.7,deepseek-ai/DeepSeek-V4-Flash-0731,zai-org/GLM-5.3-Flash` |
 | `ADMIN_TOKEN` | ❌ | Enables `POST /v1/admin/keys` to add/remove keys at runtime (see below). Disabled if unset. |
-| `GROQ_API_KEY` | ✅ | Required for **image understanding** and **audio transcription**. |
+| `NVIDIA_API_KEYS` | ✅ for NVIDIA models | Comma-separated NVIDIA NIM keys (`nvapi-...`, from [build.nvidia.com](https://build.nvidia.com)). Rotated + failover. Also `NVIDIA_API_KEY` or `NVIDIA_API_KEY_1`, `NVIDIA_API_KEY_2`, ... |
+| `NVIDIA_BASE_URL` | ❌ | Default `https://integrate.api.nvidia.com/v1` |
+| `NVIDIA_MODELS` | ❌ | Comma-separated NVIDIA model ids (default: the six listed in the Models table) |
+| `NVIDIA_REASONING_EFFORT` | ❌ | Optional `low` / `medium` / `high`. Sent to NVIDIA models; automatically retried without it if a model rejects it. |
+| `NVIDIA_IMAGE_URL` | ❌ | Default `https://ai.api.nvidia.com/v1/cosmos/nvidia/cosmos3-nano` |
+| `IMAGE_RESOLUTION` | ❌ | Default `720`. Use `480` for faster generation |
+| `IMAGE_TIMEOUT` | ❌ | Default `300` seconds (includes polling when NVIDIA queues the request) |
+| `GROQ_API_KEYS` | ✅ | **Multiple Groq keys**, comma-separated (`gsk_a,gsk_b,gsk_c`), rotated + failover for vision, chat and audio. Also `GROQ_API_KEY` or `GROQ_API_KEY_1`, `GROQ_API_KEY_2`, ... |
+| `GROQ_API_KEY` | ✅ (if not using `GROQ_API_KEYS`) | Required for **image understanding** and **audio transcription**. |
 | `GOOGLE_API_KEY` | ❌ | Needed only for the agent's `web_search` tool. |
 | `GOOGLE_CSE_ID` | ❌ | Needed only for the agent's `web_search` tool. |
 | `DEFAULT_MODEL` | ❌ | Default `openrouter/free`. Set to a specific free model id (e.g. `meta-llama/llama-3.3-70b-instruct:free`) to pin it. |
@@ -110,6 +118,7 @@ uvicorn app.main:app --port 8000
 | `GET /v1/status` | Provider + key rotation + sandbox status |
 | `POST /v1/chat/completions` | OpenAI-compatible chat (streaming + tools + vision) |
 | `POST /v1/agent/run` | Autonomous agent (terminal + files + web search) |
+| `POST /v1/images/generations` | Image generation (NVIDIA Cosmos3 Nano, OpenAI-compatible) |
 | `POST /v1/audio/transcriptions` | Whisper speech-to-text |
 | `GET /files/{path}` | Public download of agent-created files |
 
@@ -120,6 +129,7 @@ uvicorn app.main:app --port 8000
 | `ahari` (default) | `DEFAULT_MODEL` (default `openrouter/free`) — chat, tool calling; any request with an image is routed to Groq vision |
 | `ahari-vision` | Groq vision model (`GROQ_VISION_MODEL`) |
 | `MiniMaxAI/MiniMax-M2.7` · `deepseek-ai/DeepSeek-V4-Flash-0731` · `zai-org/GLM-5.3-Flash` | Gonka models (rotated `GONKA_API_KEYS`). Also work as `gonka/<id>` or short aliases `minimax`, `deepseek`, `glm` |
+| `nvidia/nemotron-3.5-bolt-e4b` · `nvidia/nemotron-3.5-lightning-30b-a3b` · `minimaxai/minimax-m3.1-flash` · `nvidia/nemotron-3.5-super-vl-120b-a12b` · `z-ai/glm-5.3-flash` · `nvidia/nemotron-3-ultra-550b-a55b` | NVIDIA NIM models (rotated `NVIDIA_API_KEYS`). Use the exact id, or `nim/<short name>` (e.g. `nim/glm-5.3-flash`, `nim/minimax`) |
 | `<provider>/<model>:free` | Any free OpenRouter model directly, e.g. `meta-llama/llama-3.3-70b-instruct:free` — list them with `GET /v1/models` |
 | `groq/<model>` | Any Groq model directly, e.g. `groq/qwen/qwen3.8-27b` |
 | unknown bare name (e.g. `gpt-4o`) | Routes to the default free model. Paid OpenRouter models are rejected with HTTP 400 |
@@ -287,6 +297,38 @@ print(resp.choices[0].message.content)
 
 ---
 
+## 🎨 Image generation
+
+Powered by NVIDIA **Cosmos3 Nano** (`text2image`), using your rotated `NVIDIA_API_KEYS`. Images are JPEGs saved in the sandbox and returned as public links (NVIDIA adds an invisible SynthID watermark).
+
+```bash
+curl https://api.aharbot.qzz.io/v1/images/generations \
+  -H "Content-Type: application/json" \
+  -d '{"prompt":"a flying cat","size":"1024x1024","n":1}'
+# => {"data":[{"url":"https://api.aharbot.qzz.io/files/images/<id>.jpg"}], ...}
+```
+
+| Field | Description |
+|---|---|
+| `prompt` | Required |
+| `negative_prompt` | What to avoid |
+| `n` | 1–4 images (default 1) |
+| `size` | OpenAI-style, e.g. `1024x1024` → 720 tier; `512x512` or smaller → 480 tier |
+| `resolution` | Cosmos-native `"480"` or `"720"` (overrides `size`) |
+| `seed`, `steps` | Optional (`steps` = `num_inference_steps`) |
+| `response_format` | `url` (default) or `b64_json` (also includes `url`) |
+
+```python
+from openai import OpenAI
+client = OpenAI(base_url="https://api.aharbot.qzz.io/v1", api_key="unused")
+img = client.images.generate(model="cosmos3-nano", prompt="a flying cat", size="1024x1024")
+print(img.data[0].url)
+```
+
+The agent (`/v1/agent/run`) also has a `generate_image` tool, so it can create an image and hand you the link.
+
+---
+
 ## 🎙️ Audio transcription
 
 ```bash
@@ -377,6 +419,8 @@ GONKA_API_KEYS=key1,key2,key3,key4
 OPENROUTER_API_KEYS=sk-or-v1-a,sk-or-v1-b
 ```
 
+The same works for NVIDIA and Groq (`NVIDIA_API_KEYS=nvapi-a,nvapi-b`, `GROQ_API_KEYS=gsk_a,gsk_b`).
+
 **At runtime (no redeploy, lost on restart):** set `ADMIN_TOKEN` in Railway, then:
 
 ```bash
@@ -391,7 +435,7 @@ curl https://api.aharbot.qzz.io/v1/admin/keys \
   -d '{"provider":"gonka","remove":"a1b2"}'
 ```
 
-`provider` is `gonka` or `openrouter`. Check rotation with `GET /v1/status`.
+`provider` is `gonka`, `nvidia`, `groq` or `openrouter`. Check rotation with `GET /v1/status`.
 
 ---
 
@@ -413,6 +457,8 @@ curl https://api.aharbot.qzz.io/v1/admin/keys \
 │   ├── providers.py   # OpenRouter (rotated keys, text) + Groq (vision, Whisper), model routing
 │   ├── keys.py        # KeyRing: round-robin rotation + failover + cooldown
 │   ├── tools.py       # terminal / file / web-search tools + sandbox
+│   ├── images.py      # NVIDIA Cosmos3 Nano image generation
+│   ├── static/docs.html  # the docs home page served at /
 │   └── agent.py       # autonomous tool-calling agent loop
 ├── Dockerfile         # Railway build
 ├── railway.toml       # Railway config (healthcheck, port)

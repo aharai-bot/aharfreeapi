@@ -52,6 +52,26 @@ GONKA_MODELS = [
 # GONKA_API_KEYS=key1,key2,key3 (or GONKA_API_KEY, or GONKA_API_KEY_1, GONKA_API_KEY_2, ...)
 gonka_keyring = KeyRing(("GONKA_API_KEYS", "GONKA_API_KEY"), numbered_prefix="GONKA_API_KEY")
 
+# ---- NVIDIA NIM (OpenAI-compatible, rotated keys) ---------------------------
+NVIDIA_BASE_URL = os.environ.get("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1").rstrip("/")
+NVIDIA_MODELS = [
+    m.strip()
+    for m in os.environ.get(
+        "NVIDIA_MODELS",
+        "nvidia/nemotron-3.5-bolt-e4b,nvidia/nemotron-3.5-lightning-30b-a3b,minimaxai/minimax-m3.1-flash,"
+        "nvidia/nemotron-3.5-super-vl-120b-a12b,z-ai/glm-5.3-flash,nvidia/nemotron-3-ultra-550b-a55b",
+    ).split(",")
+    if m.strip()
+]
+# Optional ("low" | "medium" | "high"); retried automatically without it if a model rejects it.
+NVIDIA_REASONING_EFFORT = os.environ.get("NVIDIA_REASONING_EFFORT", "")
+# NVIDIA_API_KEYS=key1,key2 (or NVIDIA_API_KEY, or NVIDIA_API_KEY_1, NVIDIA_API_KEY_2, ...)
+nvidia_keyring = KeyRing(("NVIDIA_API_KEYS", "NVIDIA_API_KEY"), numbered_prefix="NVIDIA_API_KEY")
+
+# ---- Groq keys (rotated too) ------------------------------------------------
+# GROQ_API_KEYS=key1,key2 (or GROQ_API_KEY, or GROQ_API_KEY_1, GROQ_API_KEY_2, ...)
+groq_keyring = KeyRing(("GROQ_API_KEYS", "GROQ_API_KEY"), numbered_prefix="GROQ_API_KEY")
+
 
 class ProviderError(Exception):
     """Non-retryable provider error (bad request, unknown model...)."""
@@ -117,31 +137,43 @@ DEFAULT_ALIASES = {
 VISION_ALIASES = {"ahari-vision", "vision"}
 
 
-def _match_gonka(name):
-    """Map a requested name to a Gonka model id, or None.
+def _match_models(name, models, prefixes, aliases=True):
+    """Map a requested name to an id from ``models``, or None.
 
-    Accepts the exact id, ``gonka/<id>``, ``gonka:<id>`` or a short alias
-    (``minimax``, ``deepseek``, ``glm``) — also with a ``gonka/`` prefix.
+    Accepts the exact id, ``<prefix>/<id>`` / ``<prefix>:<id>`` and (optionally)
+    short aliases such as ``minimax`` / ``glm`` / ``glm-5.3-flash``.
+    An explicit prefix also lets unknown ids through, so new models work
+    without editing the list.
     """
     n = (name or "").strip()
     low = n.lower()
-    explicit = low.startswith(("gonka/", "gonka:"))
-    if explicit:
-        n, low = n[6:], low[6:]
-    for m in GONKA_MODELS:
+    explicit = False
+    for pre in prefixes:
+        if low.startswith((pre + "/", pre + ":")):
+            n, low, explicit = n[len(pre) + 1:], low[len(pre) + 1:], True
+            break
+    for m in models:
         if low == m.lower():
             return m
-    for m in GONKA_MODELS:
-        # short alias: "minimax", "glm-5.3-flash", "deepseek-v4-flash-0731"...
-        tail = m.split("/")[-1].lower()
-        if low == tail or low == tail.split("-")[0]:  # "glm-5.3-flash" or just "glm"
-            return m
+    if aliases or explicit:
+        for m in models:
+            tail = m.split("/")[-1].lower()
+            if low == tail or low == tail.split("-")[0]:  # "glm-5.3-flash" or just "glm"
+                return m
     if explicit:
-        hits = [m for m in GONKA_MODELS if low and low in m.lower()]
-        if len(hits) == 1:
-            return hits[0]
-        return n  # let the Gonka proxy decide about unknown ids
+        hits = [m for m in models if low and low in m.lower()]
+        return hits[0] if len(hits) == 1 else n
     return None
+
+
+def _match_gonka(name):
+    return _match_models(name, GONKA_MODELS, ("gonka",))
+
+
+def _match_nvidia(name):
+    # exact ids (e.g. "nvidia/nemotron-3-ultra-550b-a55b") work as-is;
+    # short aliases need the "nim/" or "nvidia:" prefix so they never clash with Gonka's.
+    return _match_models(name, NVIDIA_MODELS, ("nim", "nvidia"), aliases=False)
 
 
 async def resolve_model(model, has_image=False):
@@ -156,6 +188,14 @@ async def resolve_model(model, has_image=False):
     if low.startswith(("groq/", "groq:")):
         return "groq:" + model[5:]
 
+    # explicit prefixes first, then exact ids, then Gonka short aliases
+    if low.startswith(("nim/", "nim:", "nvidia:")):
+        return f"nvidia:{_match_nvidia(model)}"
+    if low.startswith(("gonka/", "gonka:")):
+        return f"gonka:{_match_gonka(model)}"
+    for m in NVIDIA_MODELS:
+        if low == m.lower() and not any(low == g.lower() for g in GONKA_MODELS):
+            return f"nvidia:{m}"
     gonka = _match_gonka(model)
     if gonka:
         return f"gonka:{gonka}"
@@ -207,6 +247,11 @@ async def available_models():
         {"id": f"groq/{GROQ_WHISPER_MODEL}", "object": "model", "owned_by": "groq",
          "description": "Audio transcription only (Whisper via Groq)"},
     ]
+    data.append({"id": "cosmos3-nano", "object": "model", "owned_by": "nvidia", "image_generation": True,
+                 "description": "Image generation (NVIDIA Cosmos3 Nano) via POST /v1/images/generations"})
+    for m in NVIDIA_MODELS:
+        data.append({"id": m, "object": "model", "owned_by": "nvidia",
+                     "description": "NVIDIA NIM model (also usable as nim/" + m.split("/")[-1] + ")"})
     for m in GONKA_MODELS:
         data.append({"id": m, "object": "model", "owned_by": "gonka",
                      "description": "Gonka model (also usable as gonka/" + m + ")"})
@@ -357,23 +402,54 @@ async def gonka_chat(model, messages, **kw):
         yield c
 
 
+async def nvidia_chat(model, messages, **kw):
+    """NVIDIA NIM, rotated keys. reasoning_effort is optional and dropped if a model rejects it."""
+    extra = dict(kw.pop("extra", None) or {})
+    if NVIDIA_REASONING_EFFORT and "reasoning_effort" not in extra:
+        extra["reasoning_effort"] = NVIDIA_REASONING_EFFORT
+    for attempt in (0, 1):
+        started = False
+        try:
+            async for c in _rotating_chat(
+                "NVIDIA", nvidia_keyring, NVIDIA_BASE_URL, model, messages,
+                header_fn=lambda key: {"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+                env_hint="NVIDIA_API_KEYS", extra=extra, **kw,
+            ):
+                started = True
+                yield c
+            return
+        except ProviderError as exc:
+            if attempt == 0 and not started and extra.get("reasoning_effort") and "HTTP 400" in str(exc):
+                extra.pop("reasoning_effort", None)  # some models reject it: retry without
+                continue
+            raise
+
+
 # ---------------------------------------------------------------------------
 # Groq (audio transcription + optional chat passthrough)
 # ---------------------------------------------------------------------------
 
-_groq_client = None
+_groq_clients = {}
 
 
-def get_groq_client():
-    global _groq_client
-    if _groq_client is None:
+def get_groq_client(key=None):
+    """AsyncGroq client for ``key`` (default: next key in the rotation)."""
+    if groq_keyring.count == 0:
+        raise ProviderError(
+            "Groq keys are not configured on the server. Add GROQ_API_KEYS=key1,key2 in Railway Variables."
+        )
+    key = key or groq_keyring.next()
+    if key not in _groq_clients:
         from groq import AsyncGroq
 
-        api_key = os.environ.get("GROQ_API_KEY", "")
-        if not api_key:
-            raise ProviderError("GROQ_API_KEY is not configured on the server")
-        _groq_client = AsyncGroq(api_key=api_key)
-    return _groq_client
+        _groq_clients[key] = AsyncGroq(api_key=key)
+    return _groq_clients[key]
+
+
+def _groq_key_problem(exc):
+    """True if the error is about the key (invalid / rate limited), so another key may work."""
+    code = _groq_status(exc)
+    return code in (401, 402, 429) or (code == 403 and "model" not in str(exc).lower())
 
 
 def _prepare_groq_messages(messages):
@@ -420,7 +496,6 @@ async def groq_chat(model, messages, tools=None, temperature=None, max_tokens=No
     configured vision model, GROQ_VISION_FALLBACKS are tried in order if the
     model is unavailable or rate limited before any output was streamed.
     """
-    client = get_groq_client()
     models = [model]
     if model == GROQ_VISION_MODEL:
         models += GROQ_VISION_FALLBACKS
@@ -440,25 +515,41 @@ async def groq_chat(model, messages, tools=None, temperature=None, max_tokens=No
 
     last_exc = None
     for mid in models:
-        started = False
-        try:
-            stream = await client.chat.completions.create(model=mid, **base)
-            async for chunk in stream:
-                obj = chunk.model_dump()
-                if not obj.get("usage") and getattr(chunk, "x_groq", None) and getattr(chunk.x_groq, "usage", None):
-                    obj["usage"] = chunk.x_groq.usage.model_dump()
-                started = True
-                yield _normalize_chunk(obj)
-            return
-        except Exception as exc:
-            last_exc = exc
-            if started or not _groq_can_fallback(exc):
+        model_failed = False
+        for _ in range(max(groq_keyring.count, 1)):
+            key = groq_keyring.next() if groq_keyring.count else None
+            started = False
+            try:
+                client = get_groq_client(key)
+                stream = await client.chat.completions.create(model=mid, **base)
+                async for chunk in stream:
+                    obj = chunk.model_dump()
+                    if not obj.get("usage") and getattr(chunk, "x_groq", None) and getattr(chunk.x_groq, "usage", None):
+                        obj["usage"] = chunk.x_groq.usage.model_dump()
+                    started = True
+                    yield _normalize_chunk(obj)
+                if key:
+                    groq_keyring.mark_success(key)
+                return
+            except ProviderError:
+                raise
+            except Exception as exc:
+                last_exc = exc
+                if started:
+                    raise ProviderError(f"Groq error: {exc}") from exc
+                if key and _groq_key_problem(exc):
+                    groq_keyring.mark_failure(key, hard=True)  # try the next key
+                    continue
+                if _groq_can_fallback(exc):
+                    model_failed = True  # try the next model
+                    break
                 raise ProviderError(f"Groq error: {exc}") from exc
-    raise ProviderError(f"Groq error (all vision models failed): {last_exc}") from last_exc
+        if not model_failed and last_exc is not None and _groq_key_problem(last_exc):
+            raise ProviderError(f"All Groq keys failed: {last_exc}") from last_exc
+    raise ProviderError(f"Groq error (all models failed): {last_exc}") from last_exc
 
 
 async def groq_transcribe(file_bytes, filename, model=None, response_format="json", language=None, temperature=0.0):
-    client = get_groq_client()
     kwargs = dict(
         file=(filename or "audio.m4a", file_bytes),
         model=model or GROQ_WHISPER_MODEL,
@@ -467,7 +558,23 @@ async def groq_transcribe(file_bytes, filename, model=None, response_format="jso
     )
     if language:
         kwargs["language"] = language
-    return await client.audio.transcriptions.create(**kwargs)
+    last_exc = None
+    for _ in range(max(groq_keyring.count, 1)):
+        key = groq_keyring.next() if groq_keyring.count else None
+        try:
+            result = await get_groq_client(key).audio.transcriptions.create(**kwargs)
+            if key:
+                groq_keyring.mark_success(key)
+            return result
+        except ProviderError:
+            raise
+        except Exception as exc:
+            last_exc = exc
+            if key and _groq_key_problem(exc):
+                groq_keyring.mark_failure(key, hard=True)
+                continue
+            raise ProviderError(f"Groq error: {exc}") from exc
+    raise ProviderError(f"All Groq keys failed: {last_exc}") from last_exc
 
 
 # ---------------------------------------------------------------------------
@@ -479,6 +586,8 @@ def chat_stream(provider, model, messages, **kw):
         return groq_chat(model, messages, **kw)
     if provider == "gonka":
         return gonka_chat(model, messages, **kw)
+    if provider == "nvidia":
+        return nvidia_chat(model, messages, **kw)
     return openrouter_chat(model, messages, **kw)
 
 

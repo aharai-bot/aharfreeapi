@@ -12,12 +12,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import agent, providers, tools
-from .providers import gonka_keyring, keyring
+from . import agent, images, providers, tools
+from .providers import gonka_keyring, groq_keyring, keyring, nvidia_keyring
 
 app = FastAPI(
     title="AharAPI — Free Universal AI API",
-    description="OpenAI-compatible free AI API text chat on OpenRouter free models + Gonka models (MiniMax / DeepSeek / GLM), all with rotated keys, image understanding + audio transcription on Groq, tool calling and a terminal sandbox.",
+    description="OpenAI-compatible free AI API text chat on OpenRouter free models + Gonka + NVIDIA NIM models, all with rotated keys, image understanding + audio transcription on Groq, tool calling and a terminal sandbox.",
     version="1.0.0",
 )
 
@@ -93,7 +93,9 @@ async def envcheck():
     return {
         "has_openrouter_keys": bool(os.environ.get("OPENROUTER_API_KEYS") or os.environ.get("OPENROUTER_API_KEY")),
         "gonka_keys": gonka_keyring.count,
-        "has_groq": bool(os.environ.get("GROQ_API_KEY")),
+        "nvidia_keys": nvidia_keyring.count,
+        "groq_keys": groq_keyring.count,
+        "has_groq": groq_keyring.count > 0,
         "has_google": bool(os.environ.get("GOOGLE_API_KEY") and os.environ.get("GOOGLE_CSE_ID")),
         "railway_meta": meta,
         "env_var_names": sorted(
@@ -102,32 +104,14 @@ async def envcheck():
     }
 
 
+_DOCS_PATH = os.path.join(os.path.dirname(__file__), "static", "docs.html")
+
+
 @app.get("/", response_class=HTMLResponse)
-async def index():
-    return HTMLResponse(
-        """<!doctype html><html><head><meta charset="utf-8"><title>AharAPI</title>
-<style>body{font-family:system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 16px;color:#e8e8e8;background:#0d1117}
-h1{color:#58a6ff}code{background:#21262d;padding:2px 6px;border-radius:4px}a{color:#58a6ff}pre{background:#161b22;padding:12px;border-radius:8px;overflow-x:auto}
-footer{margin-top:32px;padding-top:16px;border-top:1px solid #30363d;color:#8b949e;font-size:0.9em}</style></head>
-<body><h1>⚡ AharAPI — Free Universal AI API</h1>
-<p>OpenAI-compatible. No API key needed. Free for everyone.</p>
-<h2>Endpoints</h2>
-<ul>
-<li><code>POST /v1/chat/completions</code> — chat, streaming, tool calling, vision (Groq)</li>
-<li><code>POST /v1/agent/run</code> — autonomous agent with terminal + file tools</li>
-<li><code>POST /v1/audio/transcriptions</code> — speech to text</li>
-<li><code>GET /v1/models</code> — available models</li>
-<li><code>GET /files/&lt;path&gt;</code> — download files the agent created</li>
-<li><code>GET /health</code> — health check</li>
-</ul>
-<h2>Try it</h2>
-<pre>curl {BASE}/v1/chat/completions \\
-  -H "Content-Type: application/json" \\
-  -d '{"model":"ahari-fast","messages":[{"role":"user","content":"Hello!"}]}'</pre>
-<p>Full docs: <a href="https://docs.aharbot.qzz.io">GET TO READ</a></p>
-<footer>Powered by © 2026 <a href="https://izzidevelopers.qzz.io/">Izzi Developers</a></footer>
-</body></html>""".replace("{BASE}", os.environ.get("RAILWAY_PUBLIC_DOMAIN", "https://your-app.up.railway.app") if os.environ.get("RAILWAY_PUBLIC_DOMAIN") else ""),
-    )
+async def index(request: Request):
+    with open(_DOCS_PATH, encoding="utf-8") as f:
+        html = f.read()
+    return HTMLResponse(html.replace("__BASE__", _public_base(request)))
 
 
 @app.get("/v1/models")
@@ -144,9 +128,14 @@ async def status():
             "gonka_keys": gonka_keyring.count,
             "gonka": gonka_keyring.status(),
             "gonka_models": providers.GONKA_MODELS,
+            "nvidia_keys": nvidia_keyring.count,
+            "nvidia": nvidia_keyring.status(),
+            "nvidia_models": providers.NVIDIA_MODELS,
+            "groq_keys": groq_keyring.count,
+            "groq_rotation": groq_keyring.status(),
             "default_model": providers.DEFAULT_MODEL,
             "vision_model": f"groq:{providers.GROQ_VISION_MODEL}",
-            "groq": bool(os.environ.get("GROQ_API_KEY")),
+            "groq": groq_keyring.count > 0,
             "web_search": bool(os.environ.get("GOOGLE_API_KEY") and os.environ.get("GOOGLE_CSE_ID")),
         },
         "sandbox": tools.sandbox_summary(),
@@ -159,7 +148,7 @@ async def status():
 # ---------------------------------------------------------------------------
 
 ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
-_RINGS = {"gonka": gonka_keyring, "openrouter": keyring}
+_RINGS = {"gonka": gonka_keyring, "nvidia": nvidia_keyring, "groq": groq_keyring, "openrouter": keyring}
 
 
 class KeyChange(BaseModel):
@@ -319,6 +308,38 @@ async def agent_run_endpoint(req: AgentRequest, request: Request):
         "executed_tools": executed,
         "truncated": truncated,
     }
+
+
+# ---------------------------------------------------------------------------
+# Image generation (NVIDIA Cosmos3 Nano, OpenAI-compatible /v1/images/generations)
+# ---------------------------------------------------------------------------
+
+class ImageRequest(BaseModel):
+    prompt: str = Field(..., min_length=1)
+    model: str = "cosmos3-nano"
+    n: int = 1
+    size: str | None = None              # e.g. "1024x1024" -> 720 tier; <=512 -> 480 tier
+    resolution: str | None = None        # Cosmos native: "480" | "720" (overrides size)
+    negative_prompt: str | None = None
+    seed: int | None = None
+    steps: int | None = None             # num_inference_steps
+    response_format: str = "url"         # "url" (default) or "b64_json"
+    user: str | None = None
+
+
+@app.post("/v1/images/generations")
+async def image_generations(req: ImageRequest, request: Request):
+    if req.model.strip().lower() not in images.IMAGE_MODEL_ALIASES:
+        return JSONResponse(status_code=400, content={"error": {
+            "message": f"Unknown image model '{req.model}'. Use 'cosmos3-nano'.", "type": "invalid_request_error"}})
+    try:
+        return await images.generate_images(
+            req.prompt, n=req.n, size=req.size, resolution=req.resolution,
+            negative_prompt=req.negative_prompt or "", seed=req.seed, steps=req.steps,
+            response_format=req.response_format, base_url=_public_base(request),
+        )
+    except providers.ProviderError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
 
 
 # ---------------------------------------------------------------------------

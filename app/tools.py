@@ -389,6 +389,22 @@ AGENT_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "generate_image",
+            "description": "Generate an image from a text prompt (NVIDIA Cosmos3 Nano). Returns a public URL to the JPEG.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "prompt": {"type": "string", "description": "Detailed description of the image"},
+                    "negative_prompt": {"type": "string", "description": "What to avoid (optional)"},
+                    "size": {"type": "string", "description": "Optional, e.g. 1024x1024 (720 tier) or 512x512 (480 tier)"},
+                },
+                "required": ["prompt"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "web_search",
             "description": "Search the web (Google Custom Search) and return the top results.",
             "parameters": {
@@ -403,7 +419,16 @@ AGENT_TOOLS = [
     },
 ]
 
+async def generate_image(prompt, negative_prompt="", size=None, base_url=""):
+    from . import images  # lazy: images imports this module
+
+    out = await images.generate_images(prompt, 1, size=size, negative_prompt=negative_prompt, base_url=base_url)
+    url = out["data"][0]["url"]
+    return {"ok": True, "url": url, "download_url": url + "?download=1"}
+
+
 TOOL_EXECUTORS = {
+    "generate_image": generate_image,
     "terminal": run_terminal,
     "write_file": write_file,
     "read_file": read_file,
