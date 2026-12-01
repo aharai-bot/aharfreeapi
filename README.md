@@ -67,6 +67,10 @@ curl https://api.aharbot.qzz.io/v1/chat/completions \
 | Variable | Required | Description |
 |---|---|---|
 | `OPENROUTER_API_KEYS` | ✅ | Comma-separated OpenRouter keys (`sk-or-v1-...`, from [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys)). Rotated automatically: key1, key2, ... keyN, then loops back to key1. Failover skips dead keys. A single `OPENROUTER_API_KEY` also works. |
+| `GONKA_API_KEYS` | ✅ for Gonka models | Comma-separated Gonka keys (`key1,key2,key3`). Rotated round-robin with failover, same as OpenRouter. Also accepts `GONKA_API_KEY` or numbered `GONKA_API_KEY_1`, `GONKA_API_KEY_2`, ... so you can add keys one at a time. |
+| `GONKA_BASE_URL` | ❌ | Default `https://proxy.gonkabroker.com/v1` |
+| `GONKA_MODELS` | ❌ | Comma-separated Gonka model ids. Default `MiniMaxAI/MiniMax-M2.7,deepseek-ai/DeepSeek-V4-Flash-0731,zai-org/GLM-5.3-Flash` |
+| `ADMIN_TOKEN` | ❌ | Enables `POST /v1/admin/keys` to add/remove keys at runtime (see below). Disabled if unset. |
 | `GROQ_API_KEY` | ✅ | Required for **image understanding** and **audio transcription**. |
 | `GOOGLE_API_KEY` | ❌ | Needed only for the agent's `web_search` tool. |
 | `GOOGLE_CSE_ID` | ❌ | Needed only for the agent's `web_search` tool. |
@@ -115,6 +119,7 @@ uvicorn app.main:app --port 8000
 |---|---|
 | `ahari` (default) | `DEFAULT_MODEL` (default `openrouter/free`) — chat, tool calling; any request with an image is routed to Groq vision |
 | `ahari-vision` | Groq vision model (`GROQ_VISION_MODEL`) |
+| `MiniMaxAI/MiniMax-M2.7` · `deepseek-ai/DeepSeek-V4-Flash-0731` · `zai-org/GLM-5.3-Flash` | Gonka models (rotated `GONKA_API_KEYS`). Also work as `gonka/<id>` or short aliases `minimax`, `deepseek`, `glm` |
 | `<provider>/<model>:free` | Any free OpenRouter model directly, e.g. `meta-llama/llama-3.3-70b-instruct:free` — list them with `GET /v1/models` |
 | `groq/<model>` | Any Groq model directly, e.g. `groq/qwen/qwen3.8-27b` |
 | unknown bare name (e.g. `gpt-4o`) | Routes to the default free model. Paid OpenRouter models are rejected with HTTP 400 |
@@ -360,6 +365,33 @@ for line in r.iter_lines():
 - On `401 / 402 / 403 / 429` (or 5xx / network failure) the request is **immediately retried with the next key**.
 - After 2 consecutive failures a key enters a **cooldown** (30s default, `KEY_COOLDOWN_SECONDS`), so exhausted keys are skipped instead of slowing everyone down.
 - Watch it live: `GET /v1/status` shows per-key usage and cooldowns.
+
+---
+
+## ➕ Adding more API keys
+
+**Permanent (recommended):** in Railway → Variables, append keys to the comma-separated list and redeploy:
+
+```
+GONKA_API_KEYS=key1,key2,key3,key4
+OPENROUTER_API_KEYS=sk-or-v1-a,sk-or-v1-b
+```
+
+**At runtime (no redeploy, lost on restart):** set `ADMIN_TOKEN` in Railway, then:
+
+```bash
+# add a key
+curl https://api.aharbot.qzz.io/v1/admin/keys \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"provider":"gonka","key":"NEW_KEY"}'
+
+# remove a key (last 4+ characters)
+curl https://api.aharbot.qzz.io/v1/admin/keys \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"provider":"gonka","remove":"a1b2"}'
+```
+
+`provider` is `gonka` or `openrouter`. Check rotation with `GET /v1/status`.
 
 ---
 

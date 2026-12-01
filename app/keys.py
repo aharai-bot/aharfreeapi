@@ -16,10 +16,15 @@ class KeyRing:
     OPENROUTER_API_KEY is also accepted.
     """
 
-    def __init__(self, env_names=("OPENROUTER_API_KEYS", "OPENROUTER_API_KEY")):
+    def __init__(self, env_names=("OPENROUTER_API_KEYS", "OPENROUTER_API_KEY"), numbered_prefix=None):
         raw = ",".join(os.environ.get(n, "") or "" for n in env_names)
+        # optional numbered vars too: PREFIX_1, PREFIX_2, ... (handy when adding keys one by one in Railway)
+        if numbered_prefix:
+            for name in sorted(os.environ, key=lambda n: (len(n), n)):
+                if name.startswith(numbered_prefix + "_") and name[len(numbered_prefix) + 1:].isdigit():
+                    raw += "," + (os.environ.get(name) or "")
         seen, keys = set(), []
-        for k in raw.split(","):
+        for k in raw.replace("\n", ",").replace(";", ",").split(","):
             k = k.strip()
             if k and k not in seen:  # de-duplicate, keep order
                 seen.add(k)
@@ -32,6 +37,28 @@ class KeyRing:
         self.usage = {}
         self.cooldown_seconds = int(os.environ.get("KEY_COOLDOWN_SECONDS", "30"))
         self.max_failures = int(os.environ.get("KEY_MAX_FAILURES", "2"))
+
+    def add(self, key):
+        """Add a key at runtime (in memory). Returns True if it was new."""
+        key = (key or "").strip()
+        with self.lock:
+            if not key or key in self.keys:
+                return False
+            self.keys.append(key)
+            return True
+
+    def remove(self, suffix):
+        """Remove the key whose last characters match `suffix` (min 4 chars). Returns True if removed."""
+        suffix = (suffix or "").strip()
+        if len(suffix) < 4:
+            return False
+        with self.lock:
+            matches = [k for k in self.keys if k.endswith(suffix)]
+            if len(matches) != 1:
+                return False
+            self.keys.remove(matches[0])
+            self.idx = self.idx % len(self.keys) if self.keys else 0
+            return True
 
     @property
     def count(self):

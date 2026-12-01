@@ -13,11 +13,11 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import agent, providers, tools
-from .providers import keyring
+from .providers import gonka_keyring, keyring
 
 app = FastAPI(
     title="AharAPI — Free Universal AI API",
-    description="OpenAI-compatible free AI API text chat on OpenRouter free models (rotated keys), image understanding + audio transcription on Groq, tool calling and a terminal sandbox.",
+    description="OpenAI-compatible free AI API text chat on OpenRouter free models + Gonka models (MiniMax / DeepSeek / GLM), all with rotated keys, image understanding + audio transcription on Groq, tool calling and a terminal sandbox.",
     version="1.0.0",
 )
 
@@ -92,6 +92,7 @@ async def envcheck():
     }
     return {
         "has_openrouter_keys": bool(os.environ.get("OPENROUTER_API_KEYS") or os.environ.get("OPENROUTER_API_KEY")),
+        "gonka_keys": gonka_keyring.count,
         "has_groq": bool(os.environ.get("GROQ_API_KEY")),
         "has_google": bool(os.environ.get("GOOGLE_API_KEY") and os.environ.get("GOOGLE_CSE_ID")),
         "railway_meta": meta,
@@ -140,6 +141,9 @@ async def status():
         "providers": {
             "openrouter_keys": keyring.count,
             "openrouter": keyring.status(),
+            "gonka_keys": gonka_keyring.count,
+            "gonka": gonka_keyring.status(),
+            "gonka_models": providers.GONKA_MODELS,
             "default_model": providers.DEFAULT_MODEL,
             "vision_model": f"groq:{providers.GROQ_VISION_MODEL}",
             "groq": bool(os.environ.get("GROQ_API_KEY")),
@@ -147,6 +151,38 @@ async def status():
         },
         "sandbox": tools.sandbox_summary(),
     }
+
+
+# ---------------------------------------------------------------------------
+# Admin: add / remove provider keys at runtime (in memory; set env vars in Railway to persist)
+# Enabled only when ADMIN_TOKEN is set. Send header: Authorization: Bearer <ADMIN_TOKEN>
+# ---------------------------------------------------------------------------
+
+ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
+_RINGS = {"gonka": gonka_keyring, "openrouter": keyring}
+
+
+class KeyChange(BaseModel):
+    provider: str = "gonka"
+    key: str | None = None      # key to add
+    remove: str | None = None   # last 4+ characters of the key to remove
+
+
+@app.post("/v1/admin/keys")
+async def admin_keys(change: KeyChange, request: Request):
+    import hmac
+
+    if not ADMIN_TOKEN:
+        raise HTTPException(status_code=404, detail="Admin API disabled (set ADMIN_TOKEN to enable)")
+    supplied = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+    if not hmac.compare_digest(supplied, ADMIN_TOKEN):
+        raise HTTPException(status_code=401, detail="Invalid admin token")
+    ring = _RINGS.get(change.provider.lower())
+    if ring is None:
+        raise HTTPException(status_code=400, detail=f"provider must be one of {sorted(_RINGS)}")
+    added = ring.add(change.key) if change.key else None
+    removed = ring.remove(change.remove) if change.remove else None
+    return {"provider": change.provider, "added": added, "removed": removed, "total_keys": ring.count}
 
 
 # ---------------------------------------------------------------------------

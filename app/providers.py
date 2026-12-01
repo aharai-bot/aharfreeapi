@@ -39,6 +39,19 @@ MODELS_CACHE_TTL = int(os.environ.get("MODELS_CACHE_TTL", "600"))
 
 keyring = KeyRing()
 
+# ---- Gonka (OpenAI-compatible proxy, rotated keys) -------------------------
+GONKA_BASE_URL = os.environ.get("GONKA_BASE_URL", "https://proxy.gonkabroker.com/v1").rstrip("/")
+GONKA_MODELS = [
+    m.strip()
+    for m in os.environ.get(
+        "GONKA_MODELS",
+        "MiniMaxAI/MiniMax-M2.7,deepseek-ai/DeepSeek-V4-Flash-0731,zai-org/GLM-5.3-Flash",
+    ).split(",")
+    if m.strip()
+]
+# GONKA_API_KEYS=key1,key2,key3 (or GONKA_API_KEY, or GONKA_API_KEY_1, GONKA_API_KEY_2, ...)
+gonka_keyring = KeyRing(("GONKA_API_KEYS", "GONKA_API_KEY"), numbered_prefix="GONKA_API_KEY")
+
 
 class ProviderError(Exception):
     """Non-retryable provider error (bad request, unknown model...)."""
@@ -104,6 +117,33 @@ DEFAULT_ALIASES = {
 VISION_ALIASES = {"ahari-vision", "vision"}
 
 
+def _match_gonka(name):
+    """Map a requested name to a Gonka model id, or None.
+
+    Accepts the exact id, ``gonka/<id>``, ``gonka:<id>`` or a short alias
+    (``minimax``, ``deepseek``, ``glm``) — also with a ``gonka/`` prefix.
+    """
+    n = (name or "").strip()
+    low = n.lower()
+    explicit = low.startswith(("gonka/", "gonka:"))
+    if explicit:
+        n, low = n[6:], low[6:]
+    for m in GONKA_MODELS:
+        if low == m.lower():
+            return m
+    for m in GONKA_MODELS:
+        # short alias: "minimax", "glm-5.3-flash", "deepseek-v4-flash-0731"...
+        tail = m.split("/")[-1].lower()
+        if low == tail or low == tail.split("-")[0]:  # "glm-5.3-flash" or just "glm"
+            return m
+    if explicit:
+        hits = [m for m in GONKA_MODELS if low and low in m.lower()]
+        if len(hits) == 1:
+            return hits[0]
+        return n  # let the Gonka proxy decide about unknown ids
+    return None
+
+
 async def resolve_model(model, has_image=False):
     """Return "provider:model_id". Raises ModelNotAllowed for paid models.
 
@@ -115,6 +155,10 @@ async def resolve_model(model, has_image=False):
 
     if low.startswith(("groq/", "groq:")):
         return "groq:" + model[5:]
+
+    gonka = _match_gonka(model)
+    if gonka:
+        return f"gonka:{gonka}"
 
     if low in VISION_ALIASES or has_image:
         return f"groq:{GROQ_VISION_MODEL}"
@@ -163,6 +207,9 @@ async def available_models():
         {"id": f"groq/{GROQ_WHISPER_MODEL}", "object": "model", "owned_by": "groq",
          "description": "Audio transcription only (Whisper via Groq)"},
     ]
+    for m in GONKA_MODELS:
+        data.append({"id": m, "object": "model", "owned_by": "gonka",
+                     "description": "Gonka model (also usable as gonka/" + m + ")"})
     for m in await list_free_models():
         data.append({"id": m["id"], "object": "model", "owned_by": "openrouter",
                      "description": "Free text model on OpenRouter"})
@@ -192,7 +239,7 @@ def _normalize_chunk(obj):
     return obj
 
 
-def _headers(key):
+def _headers(key, title=True):
     h = {"Authorization": f"Bearer {key}", "Content-Type": "application/json", "X-Title": "AharAPI"}
     ref = os.environ.get("OPENROUTER_REFERER") or os.environ.get("RAILWAY_PUBLIC_DOMAIN")
     if ref:
@@ -200,23 +247,25 @@ def _headers(key):
     return h
 
 
-async def _openrouter_once(key, payload):
+async def _openai_once(label, base_url, key, payload, headers=None):
+    """Stream one OpenAI-compatible request with one key; yields chunk dicts."""
+    headers = headers or _headers(key)
     timeout = httpx.Timeout(900.0, connect=30.0)
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
             async with client.stream(
-                "POST", f"{OPENROUTER_BASE_URL}/chat/completions", json=payload, headers=_headers(key)
+                "POST", f"{base_url}/chat/completions", json=payload, headers=headers
             ) as resp:
                 if resp.status_code != 200:
                     body = (await resp.aread())[:500].decode("utf-8", "ignore")
                     code = resp.status_code
                     if code in (401, 402, 403):
-                        raise ProviderAuthError(f"OpenRouter key rejected / no credit: HTTP {code}: {body}", hard=True)
+                        raise ProviderAuthError(f"{label} key rejected / no credit: HTTP {code}: {body}", hard=True)
                     if code == 429:
-                        raise ProviderAuthError(f"OpenRouter rate limit: HTTP 429: {body}")
+                        raise ProviderAuthError(f"{label} rate limit: HTTP 429: {body}")
                     if code == 408 or code >= 500:
-                        raise ProviderRetryable(f"OpenRouter server error HTTP {code}: {body}")
-                    raise ProviderError(f"OpenRouter error HTTP {code}: {body}")
+                        raise ProviderRetryable(f"{label} server error HTTP {code}: {body}")
+                    raise ProviderError(f"{label} error HTTP {code}: {body}")
                 async for line in resp.aiter_lines():
                     line = line.strip()
                     # blank lines + ": OPENROUTER PROCESSING" keep-alive comments
@@ -231,24 +280,24 @@ async def _openrouter_once(key, payload):
                     except json.JSONDecodeError:
                         continue
     except httpx.HTTPError as exc:
-        raise ProviderRetryable(f"OpenRouter network error: {exc}") from exc
+        raise ProviderRetryable(f"{label} network error: {exc}") from exc
 
 
-async def openrouter_chat(model, messages, tools=None, temperature=None, max_tokens=None, extra=None):
-    """Stream a chat completion, rotating keys. Yields OpenAI-style chunk dicts.
+async def _rotating_chat(label, ring, base_url, model, messages, tools=None, temperature=None,
+                         max_tokens=None, extra=None, header_fn=None, fallbacks=None, env_hint=""):
+    """Stream a chat completion from an OpenAI-compatible backend, rotating keys.
 
     Fails over to the next key on 401/402/403/429/5xx/network errors, but only
     while nothing has been streamed yet (so output is never duplicated).
     """
-    if keyring.count == 0:
+    if ring.count == 0:
         raise ProviderError(
-            "OPENROUTER_API_KEYS is not configured on the server. Add it in Railway: "
-            "Settings -> Variables -> OPENROUTER_API_KEYS = key1,key2,key3 "
-            "(keys from openrouter.ai/settings/keys), then redeploy."
+            f"{label} keys are not configured on the server. Add them in Railway: "
+            f"Settings -> Variables -> {env_hint} = key1,key2,key3 , then redeploy."
         )
     payload = {"model": model, "messages": _clean_messages(messages), "stream": True}
-    if FALLBACK_MODELS:
-        payload["models"] = [model] + [m for m in FALLBACK_MODELS if m != model]
+    if fallbacks:
+        payload["models"] = [model] + [m for m in fallbacks if m != model]
     if tools:
         payload["tools"] = tools
     if temperature is not None:
@@ -260,32 +309,52 @@ async def openrouter_chat(model, messages, tools=None, temperature=None, max_tok
             payload[k] = v
 
     last_err = None
-    for _ in range(keyring.count):
-        key = keyring.next()
+    for _ in range(ring.count):
+        key = ring.next()
         started = False
         try:
-            async for obj in _openrouter_once(key, payload):
-                if obj.get("error") and not started:
-                    err = obj["error"]
-                    raise ProviderRetryable(f"OpenRouter error: {err.get('message', err) if isinstance(err, dict) else err}")
+            headers = header_fn(key) if header_fn else None
+            async for obj in _openai_once(label, base_url, key, payload, headers):
                 if obj.get("error"):
                     err = obj["error"]
-                    raise ProviderError(f"OpenRouter stream error: {err.get('message', err) if isinstance(err, dict) else err}")
+                    msg = err.get("message", err) if isinstance(err, dict) else err
+                    if started:
+                        raise ProviderError(f"{label} stream error: {msg}")
+                    raise ProviderRetryable(f"{label} error: {msg}")
                 started = True
                 yield _normalize_chunk(obj)
-            keyring.mark_success(key)
+            ring.mark_success(key)
             return
         except ProviderAuthError as exc:
-            keyring.mark_failure(key, hard=exc.hard)
+            ring.mark_failure(key, hard=exc.hard)
             last_err = exc
             if started:
                 raise
         except ProviderRetryable as exc:
-            keyring.mark_failure(key)
+            ring.mark_failure(key)
             last_err = exc
             if started:
                 raise
-    raise ProviderError(f"All OpenRouter keys failed: {last_err}")
+    raise ProviderError(f"All {label} keys failed: {last_err}")
+
+
+async def openrouter_chat(model, messages, **kw):
+    """OpenRouter free models, rotated keys."""
+    async for c in _rotating_chat(
+        "OpenRouter", keyring, OPENROUTER_BASE_URL, model, messages,
+        fallbacks=FALLBACK_MODELS, env_hint="OPENROUTER_API_KEYS", **kw,
+    ):
+        yield c
+
+
+async def gonka_chat(model, messages, **kw):
+    """Gonka proxy (MiniMax / DeepSeek / GLM...), rotated keys."""
+    async for c in _rotating_chat(
+        "Gonka", gonka_keyring, GONKA_BASE_URL, model, messages,
+        header_fn=lambda key: {"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+        env_hint="GONKA_API_KEYS", **kw,
+    ):
+        yield c
 
 
 # ---------------------------------------------------------------------------
@@ -408,6 +477,8 @@ async def groq_transcribe(file_bytes, filename, model=None, response_format="jso
 def chat_stream(provider, model, messages, **kw):
     if provider == "groq":
         return groq_chat(model, messages, **kw)
+    if provider == "gonka":
+        return gonka_chat(model, messages, **kw)
     return openrouter_chat(model, messages, **kw)
 
 
