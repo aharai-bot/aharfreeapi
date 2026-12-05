@@ -396,7 +396,9 @@ AGENT_TOOLS = [
                 "properties": {
                     "prompt": {"type": "string", "description": "Detailed description of the image"},
                     "negative_prompt": {"type": "string", "description": "What to avoid (optional)"},
-                    "size": {"type": "string", "description": "Optional, e.g. 1024x1024 (default) or 768x768"},
+                    "size": {"type": "string", "description": "Optional, e.g. 1024x1024 (default) or 1280x720"},
+                    "aspect_ratio": {"type": "string", "description": "Optional shape: 1:1 (default), 16:9, 9:16, 4:3, 3:4, 3:2, 2:3 or 21:9"},
+                    "quality": {"type": "string", "enum": ["draft", "standard", "high", "ultra"], "description": "Optional: draft (fast), standard (default), high (about Full HD) or ultra (largest, slowest)"},
                 },
                 "required": ["prompt"],
             },
@@ -419,10 +421,11 @@ AGENT_TOOLS = [
     },
 ]
 
-async def generate_image(prompt, negative_prompt="", size=None, base_url=""):
+async def generate_image(prompt, negative_prompt="", size=None, base_url="", aspect_ratio=None, quality=None):
     from . import images  # lazy: images imports this module
 
-    out = await images.generate_images(prompt, 1, size=size, negative_prompt=negative_prompt, base_url=base_url)
+    out = await images.generate_images(prompt, 1, size=size, aspect_ratio=aspect_ratio, quality=quality,
+                                       negative_prompt=negative_prompt, base_url=base_url)
     url = out["data"][0]["url"]
     return {"ok": True, "url": url, "download_url": url + "?download=1"}
 

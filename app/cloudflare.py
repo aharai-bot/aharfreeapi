@@ -87,8 +87,13 @@ def resolve_image_model(name):
 
 
 async def generate_image_bytes(model_id, prompt, width=1024, height=1024, steps=None,
-                               negative_prompt="", seed=None):
-    """Generate one image with a Cloudflare text-to-image model. Returns raw image bytes."""
+                               negative_prompt="", seed=None, guidance=None):
+    """Generate one image with a Cloudflare text-to-image model. Returns raw image bytes.
+
+    ``steps`` (quality) and ``guidance`` are applied where the model supports them:
+    schnell 1-8 steps, Stable Diffusion 1-20 steps / guidance 0-20, phoenix 1-50 steps / guidance 2-10,
+    lucid-origin 1-40 steps / guidance 0-10. FLUX.2 has neither.
+    """
     if "flux-2" in model_id:
         # FLUX.2 models take multipart/form-data, not JSON
         fields = {
@@ -103,13 +108,30 @@ async def generate_image_bytes(model_id, prompt, width=1024, height=1024, steps=
         # schnell: no width/height, steps max 8
         body = {"prompt": prompt, "steps": max(1, min(int(steps or 4), 8))}
         resp = await cf_post(model_id, json_body=body)
-    else:
-        # Leonardo models (phoenix, lucid-origin)
+    elif any(k in model_id for k in ("stable-diffusion", "dreamshaper")):
+        # Stable Diffusion family: width/height + num_steps, answers with raw PNG bytes
         body = {"prompt": prompt, "width": width, "height": height}
+        if steps:
+            body["num_steps"] = max(1, min(int(steps), 20))
+        if guidance is not None:
+            body["guidance"] = max(0.0, min(float(guidance), 20.0))
         if negative_prompt:
             body["negative_prompt"] = negative_prompt
         if seed is not None:
             body["seed"] = seed
+        resp = await cf_post(model_id, json_body=body)
+    else:
+        # Leonardo models (phoenix, lucid-origin)
+        phoenix = "phoenix" in model_id
+        body = {"prompt": prompt, "width": width, "height": height}
+        if steps:
+            body["num_steps"] = max(1, min(int(steps), 50 if phoenix else 40))
+        if guidance is not None:
+            body["guidance"] = max(2.0 if phoenix else 0.0, min(float(guidance), 10.0))
+        if negative_prompt:
+            body["negative_prompt"] = negative_prompt
+        if seed is not None:
+            body["seed"] = max(0, seed)
         resp = await cf_post(model_id, json_body=body)
 
     if "application/json" in resp.headers.get("content-type", ""):

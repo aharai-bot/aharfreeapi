@@ -122,7 +122,7 @@ uvicorn app.main:app --port 8000
 | `GET /v1/status` | Provider + key rotation + sandbox status |
 | `POST /v1/chat/completions` | OpenAI-compatible chat (streaming + tools + vision) |
 | `POST /v1/agent/run` | Autonomous agent (terminal + files + web search) |
-| `POST /v1/images/generations` | Image generation (Cloudflare FLUX / Leonardo, OpenAI-compatible) |
+| `POST /v1/images/generations` | Image generation (Cloudflare FLUX / Leonardo / SDXL, any aspect ratio, OpenAI-compatible) |
 | `POST /v1/audio/transcriptions` | Whisper speech-to-text (Groq or Cloudflare) |
 | `POST /v1/embeddings` | Text embeddings (Cloudflare bge models) |
 | `GET /files/{path}` | Public download of agent-created files |
@@ -315,13 +315,16 @@ Powered by **Cloudflare Workers AI** text-to-image models, rotated across all yo
 | `flux-2-dev` | `@cf/black-forest-labs/flux-2-dev` |
 | `phoenix-1.0` | `@cf/leonardo/phoenix-1.0` |
 | `lucid-origin` | `@cf/leonardo/lucid-origin` |
+| `sdxl` | `@cf/stabilityai/stable-diffusion-xl-base-1.0` |
+| `sdxl-lightning` | `@cf/bytedance/stable-diffusion-xl-lightning` |
+| `dreamshaper-8-lcm` | `@cf/lykon/dreamshaper-8-lcm` |
 
 `dall-e-3`, `gpt-image-1` and `ahari-image` map to the default model. You can also pass `cf/<short name>` or the full `@cf/...` id.
 
 ```bash
 curl https://api.aharbot.qzz.io/v1/images/generations \
   -H "Content-Type: application/json" \
-  -d '{"prompt":"a flying cat","model":"flux-2-klein-9b","size":"1024x1024","n":1}'
+  -d '{"prompt":"a flying cat","model":"flux-2-klein-9b","aspect_ratio":"16:9","quality":"high","n":1}'
 # => {"data":[{"url":"https://api.aharbot.qzz.io/files/images/<id>.png"}], ...}
 ```
 
@@ -330,11 +333,35 @@ curl https://api.aharbot.qzz.io/v1/images/generations \
 | `prompt` | Required |
 | `model` | See table above (default `flux-1-schnell`) |
 | `n` | 1–4 images (default 1) |
-| `size` | `1024x1024` (default). FLUX.2 and Leonardo models use it; `flux-1-schnell` ignores it |
-| `negative_prompt` | Leonardo models only (`phoenix-1.0`, `lucid-origin`) |
-| `steps` | `flux-1-schnell` only (1–8, default 4) |
+| `size` | Pixels (`1024x1024` default, `1280x720` ...) **or** a ratio / preset (`16:9`, `widescreen`, `portrait` ...). Snapped to multiples of 16 (256–2048) |
+| `aspect_ratio` | `1:1`, `16:9`, `9:16`, `4:3`, `3:4`, `3:2`, `2:3`, `21:9`, `9:21`, `5:4`, `4:5`. Keeps ≈1 megapixel (16:9 → 1360×768); with a pixel `size` it uses that size's pixel count |
+| `quality` | `draft` · `standard` (default) · `high` · `ultra`; also OpenAI's `low`, `medium`, `high`, `hd`, `auto`. Sets the pixel budget (≈0.5 / 1 / 2 / 4 MP) and the model's diffusion steps. An exact pixel `size` keeps its size |
+| `guidance` | Prompt adherence: `phoenix-1.0` (2–10), `lucid-origin` (0–10), Stable Diffusion models (0–20) |
+| `negative_prompt` | Leonardo (`phoenix-1.0`, `lucid-origin`) and Stable Diffusion (`sdxl`, `sdxl-lightning`, `dreamshaper-8-lcm`) models |
+| `steps` | Overrides the quality preset: `flux-1-schnell` (1–8), Stable Diffusion models (1–20), `phoenix-1.0` (1–50), `lucid-origin` (1–40). FLUX.2 has no steps |
 | `seed` | Optional |
 | `response_format` | `url` (default) or `b64_json` (also includes `url`) |
+
+**Aspect ratios:** `flux-1-schnell` can only render 1024×1024, so for any other shape or for `high` / `ultra` quality it automatically uses `flux-2-klein-4b` (the response's `model` and `note` fields say so). The response also includes the final `size`, e.g. `"size": "1360x768"`.
+
+| Ratio | Size | Ratio | Size |
+|---|---|---|---|
+| `1:1` | 1024×1024 | `3:2` | 1248×832 |
+| `16:9` | 1360×768 | `2:3` | 832×1248 |
+| `9:16` | 768×1360 | `21:9` | 1568×672 |
+| `4:3` | 1184×880 | `4:5` | 912×1152 |
+| `3:4` | 880×1184 | `5:4` | 1152×912 |
+
+**Quality presets** (pixel budget, shown for `1:1` and `16:9`; the steps column is what each model gets):
+
+| `quality` | `1:1` | `16:9` | Steps: schnell / SDXL-Lightning | SDXL | DreamShaper | Phoenix | Lucid Origin |
+|---|---|---|---|---|---|---|---|
+| `draft` | 720×720 | 960×544 | 2 | 10 | 2 | 15 | 15 |
+| `standard` | 1024×1024 | 1360×768 | 4 | 20 | 4 | 25 | 25 |
+| `high` | 1456×1456 | 1936×1088 | 6 | 20 | 8 | 35 | 32 |
+| `ultra` | 2048×2048 | 2048×1152 | 8 | 20 | 12 | 50 | 40 |
+
+Some models are capped to what they handle well: DreamShaper stays at 768×768 (≈0.6 MP) and SDXL-Lightning at ≈1 MP. FLUX.2 models only use the pixel budget. The response includes `quality` and the final `size`.
 
 ```python
 from openai import OpenAI

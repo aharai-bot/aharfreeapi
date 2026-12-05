@@ -104,6 +104,9 @@ CLOUDFLARE_IMAGE_MODELS = {
     "flux-2-dev": "@cf/black-forest-labs/flux-2-dev",
     "phoenix-1.0": "@cf/leonardo/phoenix-1.0",
     "lucid-origin": "@cf/leonardo/lucid-origin",
+    "sdxl": "@cf/stabilityai/stable-diffusion-xl-base-1.0",
+    "sdxl-lightning": "@cf/bytedance/stable-diffusion-xl-lightning",
+    "dreamshaper-8-lcm": "@cf/lykon/dreamshaper-8-lcm",
 }
 CLOUDFLARE_WHISPER_MODELS = {
     "whisper": "@cf/openai/whisper",

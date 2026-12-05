@@ -17,7 +17,7 @@ from .providers import cf_keyring, gonka_keyring, groq_keyring, keyring, nvidia_
 
 app = FastAPI(
     title="AharAPI — Free Universal AI API",
-    description="OpenAI-compatible free AI API text chat on OpenRouter free models + Gonka + NVIDIA NIM + Cloudflare Workers AI (many accounts), all with rotated keys, image generation (FLUX / Leonardo on Cloudflare), image understanding + audio transcription on Groq, tool calling and a terminal sandbox.",
+    description="OpenAI-compatible free AI API text chat on OpenRouter free models + Gonka + NVIDIA NIM + Cloudflare Workers AI (many accounts), all with rotated keys, image generation (FLUX / Leonardo / Stable Diffusion on Cloudflare, any aspect ratio), image understanding + audio transcription on Groq, tool calling and a terminal sandbox.",
     version="1.0.0",
 )
 
@@ -212,6 +212,8 @@ async def status():
             "cloudflare": cf_keyring.status(),
             "cloudflare_models": providers.CLOUDFLARE_MODELS,
             "cloudflare_image_models": list(providers.CLOUDFLARE_IMAGE_MODELS),
+            "image_aspect_ratios": images.SUPPORTED_ASPECT_RATIOS,
+            "image_qualities": images.SUPPORTED_QUALITIES,
             "cloudflare_whisper_models": list(providers.CLOUDFLARE_WHISPER_MODELS),
             "groq_keys": groq_keyring.count,
             "groq_rotation": groq_keyring.status(),
@@ -399,12 +401,15 @@ async def agent_run_endpoint(req: AgentRequest, request: Request):
 
 class ImageRequest(BaseModel):
     prompt: str = Field(..., min_length=1)
-    model: str = "flux-1-schnell"        # flux-1-schnell | flux-2-klein-4b | flux-2-klein-9b | flux-2-dev | phoenix-1.0 | lucid-origin
+    model: str = "flux-1-schnell"        # flux-1-schnell | flux-2-klein-4b | flux-2-klein-9b | flux-2-dev | phoenix-1.0 | lucid-origin | sdxl | sdxl-lightning | dreamshaper-8-lcm
     n: int = 1
-    size: str | None = None              # e.g. "1024x1024" (default)
-    negative_prompt: str | None = None   # Leonardo models only
+    size: str | None = None              # "1024x1024" (default), "1280x720", or a ratio/preset like "16:9" / "widescreen"
+    aspect_ratio: str | None = None      # "1:1" | "16:9" | "9:16" | "4:3" | "3:4" | "3:2" | "2:3" | "21:9" ...
+    quality: str | None = None           # draft | standard | high | ultra (also low / medium / high / hd / auto)
+    guidance: float | None = None        # prompt adherence, Leonardo + Stable Diffusion models
+    negative_prompt: str | None = None   # Leonardo + Stable Diffusion models
     seed: int | None = None
-    steps: int | None = None             # flux-1-schnell only (1-8)
+    steps: int | None = None             # overrides quality: schnell 1-8, Stable Diffusion 1-20, phoenix 1-50, lucid-origin 1-40
     response_format: str = "url"         # "url" (default) or "b64_json"
     user: str | None = None
 
@@ -417,12 +422,14 @@ async def image_generations(req: ImageRequest, request: Request):
             "type": "invalid_request_error"}})
     try:
         return await images.generate_images(
-            req.prompt, n=req.n, size=req.size, model=req.model,
+            req.prompt, n=req.n, size=req.size, model=req.model, aspect_ratio=req.aspect_ratio,
+            quality=req.quality, guidance=req.guidance,
             negative_prompt=req.negative_prompt or "", seed=req.seed, steps=req.steps,
             response_format=req.response_format, base_url=_public_base(request),
         )
     except providers.ProviderError as exc:
-        raise HTTPException(status_code=502, detail=str(exc))
+        status = 400 if str(exc).startswith("Invalid ") else 502
+        raise HTTPException(status_code=status, detail=str(exc))
 
 
 # ---------------------------------------------------------------------------

@@ -131,7 +131,7 @@ footer{margin-top:60px;padding-top:20px;border-top:1px solid var(--line);color:v
     <div class="card"><h4>💬 Chat &amp; streaming</h4><p>Token-by-token SSE streaming, reasoning tokens as <code>reasoning_content</code>.</p></div>
     <div class="card"><h4>🛠️ Tool calling</h4><p>Standard OpenAI <code>tools</code> on every text model.</p></div>
     <div class="card"><h4>👁️ Vision</h4><p>Send images by URL or base64; served by Groq vision models.</p></div>
-    <div class="card"><h4>🎨 Image generation</h4><p>FLUX and Leonardo on Cloudflare, returns a public image link.</p></div>
+    <div class="card"><h4>🎨 Image generation</h4><p>FLUX, Leonardo and SDXL on Cloudflare, any aspect ratio and quality, returns a public image link.</p></div>
     <div class="card"><h4>🎙️ Audio</h4><p>Whisper speech-to-text (Groq + 2 Cloudflare models), OpenAI-compatible.</p></div>
     <div class="card"><h4>🤖 Agent</h4><p>Runs shell commands, creates files and gives you download links.</p></div>
   </div>
@@ -189,19 +189,22 @@ footer{margin-top:60px;padding-top:20px;border-top:1px solid var(--line);color:v
 <section id="images">
   <h2>Image generation</h2>
   <div class="endpoint"><span class="method post">POST</span>/v1/images/generations</div>
-  <p class="lead">Powered by Cloudflare Workers AI. Models: <code>flux-1-schnell</code> (default), <code>flux-2-klein-4b</code>, <code>flux-2-klein-9b</code>, <code>flux-2-dev</code>, <code>phoenix-1.0</code>, <code>lucid-origin</code>. Returns a public link to the image.</p>
+  <p class="lead">Powered by Cloudflare Workers AI. Models: <code>flux-1-schnell</code> (default), <code>flux-2-klein-4b</code>, <code>flux-2-klein-9b</code>, <code>flux-2-dev</code>, <code>phoenix-1.0</code>, <code>lucid-origin</code>, <code>sdxl</code>, <code>sdxl-lightning</code>, <code>dreamshaper-8-lcm</code>. Returns a public link to the image. Any aspect ratio works (16:9, 9:16, 4:3, 21:9 ...).</p>
   <div class="code" data-snip="image"></div>
   <table>
     <tr><th>Field</th><th>Description</th></tr>
     <tr><td><code>prompt</code></td><td>Required.</td></tr>
     <tr><td><code>model</code></td><td>One of the models above (default <code>flux-1-schnell</code>).</td></tr>
     <tr><td><code>n</code></td><td>1 to 4 images (default 1).</td></tr>
-    <tr><td><code>size</code></td><td>OpenAI-style, e.g. <code>1024x1024</code> (default). Ignored by <code>flux-1-schnell</code>.</td></tr>
-    <tr><td><code>negative_prompt</code></td><td>Leonardo models only.</td></tr>
-    <tr><td><code>seed</code>, <code>steps</code></td><td>Optional (<code>steps</code> 1 to 8, <code>flux-1-schnell</code> only).</td></tr>
+    <tr><td><code>size</code></td><td>Pixels like <code>1024x1024</code> (default) or <code>1280x720</code>, or a ratio / preset: <code>16:9</code>, <code>widescreen</code>, <code>portrait</code> ...</td></tr>
+    <tr><td><code>aspect_ratio</code></td><td><code>1:1</code>, <code>16:9</code>, <code>9:16</code>, <code>4:3</code>, <code>3:4</code>, <code>3:2</code>, <code>2:3</code>, <code>21:9</code>, <code>9:21</code>, <code>5:4</code>, <code>4:5</code>. Keeps about 1 megapixel (16:9 gives 1360x768). The final size is returned in the <code>size</code> field.</td></tr>
+    <tr><td><code>quality</code></td><td><code>draft</code> (fast, ~0.5 MP), <code>standard</code> (default, ~1 MP), <code>high</code> (~2 MP, about Full HD) or <code>ultra</code> (~4 MP, max 2048 px side). Also accepts OpenAI names: <code>low</code>, <code>medium</code>, <code>high</code>, <code>hd</code>, <code>auto</code>. Sets the pixel budget and the diffusion steps. An exact pixel <code>size</code> keeps its size.</td></tr>
+    <tr><td><code>guidance</code></td><td>Optional prompt adherence for <code>phoenix-1.0</code> (2 to 10), <code>lucid-origin</code> (0 to 10) and Stable Diffusion models (0 to 20).</td></tr>
+    <tr><td><code>negative_prompt</code></td><td>Leonardo (<code>phoenix-1.0</code>, <code>lucid-origin</code>) and Stable Diffusion models.</td></tr>
+    <tr><td><code>seed</code>, <code>steps</code></td><td>Optional (<code>steps</code> overrides quality: 1 to 8 for <code>flux-1-schnell</code>, 1 to 20 for Stable Diffusion models, 1 to 50 for <code>phoenix-1.0</code>, 1 to 40 for <code>lucid-origin</code>; FLUX.2 has no steps).</td></tr>
     <tr><td><code>response_format</code></td><td><code>url</code> (default) or <code>b64_json</code>.</td></tr>
   </table>
-  <div class="note warn">Prompts can be rejected by Cloudflare's safety filters. <code>flux-1-schnell</code> is the fastest.</div>
+  <div class="note warn">Prompts can be rejected by Cloudflare's safety filters. <code>flux-1-schnell</code> is the fastest but only makes square images: for any other shape or for <code>high</code> / <code>ultra</code> quality it automatically switches to <code>flux-2-klein-4b</code> (the response shows the model used).</div>
 </section>
 
 <section id="audio">
@@ -229,7 +232,7 @@ footer{margin-top:60px;padding-top:20px;border-top:1px solid var(--line);color:v
     <tr><td><code>terminal</code></td><td>Run any shell command in the sandbox (with timeout).</td></tr>
     <tr><td><code>write_file</code> · <code>read_file</code> · <code>list_files</code></td><td>Work with files in the sandbox.</td></tr>
     <tr><td><code>serve_file</code></td><td>Create a public link to a sandbox file.</td></tr>
-    <tr><td><code>generate_image</code></td><td>Create an image with FLUX (Cloudflare) and return its link.</td></tr>
+    <tr><td><code>generate_image</code></td><td>Create an image (FLUX / Leonardo / SDXL on Cloudflare, any aspect ratio and quality) and return its link.</td></tr>
     <tr><td><code>web_search</code></td><td>Google Custom Search (when configured).</td></tr>
   </table>
 </section>
@@ -332,9 +335,9 @@ S["vision"] = {
   Python: 'import base64\nb64 = base64.b64encode(open("cat.png", "rb").read()).decode()\n\nresp = client.chat.completions.create(\n    model="ahari",\n    messages=[{\n        "role": "user",\n        "content": [\n            {"type": "text", "text": "What is in this image?"},\n            {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}},\n        ],\n    }],\n)\nprint(resp.choices[0].message.content)'
 };
 S["image"] = {
-  curl: 'curl ' + V1 + '/images/generations \\\n  -H "Content-Type: application/json" \\\n  -d \'{"prompt":"a flying cat","size":"1024x1024"}\'\n# => {"data":[{"url":"' + BASE + '/files/images/<id>.jpg"}]}',
-  Python: 'img = client.images.generate(model="flux-1-schnell", prompt="a flying cat", size="1024x1024")\nprint(img.data[0].url)',
-  "Node.js": 'const img = await client.images.generate({ model: "flux-1-schnell", prompt: "a flying cat", size: "1024x1024" });\nconsole.log(img.data[0].url);'
+  curl: 'curl ' + V1 + '/images/generations \\\n  -H "Content-Type: application/json" \\\n  -d \'{"prompt":"a flying cat","aspect_ratio":"16:9","quality":"high"}\'\n# => {"data":[{"url":"' + BASE + '/files/images/<id>.jpg"}]}',
+  Python: 'img = client.images.generate(model="flux-2-klein-4b", prompt="a flying cat", size="16:9", quality="high")\nprint(img.data[0].url)',
+  "Node.js": 'const img = await client.images.generate({ model: "flux-2-klein-4b", prompt: "a flying cat", size: "16:9", quality: "high" });\nconsole.log(img.data[0].url);'
 };
 S["audio"] = {
   curl: 'curl ' + V1 + '/audio/transcriptions \\\n  -F "file=@meeting.m4a" \\\n  -F "model=whisper-large-v3-turbo"\n# => {"text": "..."}',
