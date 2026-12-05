@@ -9,15 +9,15 @@ load_dotenv()
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import agent, images, providers, tools
-from .providers import gonka_keyring, groq_keyring, keyring, nvidia_keyring
+from . import agent, cloudflare, images, providers, tools
+from .providers import cf_keyring, gonka_keyring, groq_keyring, keyring, nvidia_keyring
 
 app = FastAPI(
     title="AharAPI — Free Universal AI API",
-    description="OpenAI-compatible free AI API text chat on OpenRouter free models + Gonka + NVIDIA NIM models, all with rotated keys, image understanding + audio transcription on Groq, tool calling and a terminal sandbox.",
+    description="OpenAI-compatible free AI API text chat on OpenRouter free models + Gonka + NVIDIA NIM + Cloudflare Workers AI (many accounts), all with rotated keys, image generation (FLUX / Leonardo on Cloudflare), image understanding + audio transcription on Groq, tool calling and a terminal sandbox.",
     version="1.0.0",
 )
 
@@ -94,6 +94,7 @@ async def envcheck():
         "has_openrouter_keys": bool(os.environ.get("OPENROUTER_API_KEYS") or os.environ.get("OPENROUTER_API_KEY")),
         "gonka_keys": gonka_keyring.count,
         "nvidia_keys": nvidia_keyring.count,
+        "cloudflare_accounts": cf_keyring.count,
         "groq_keys": groq_keyring.count,
         "has_groq": groq_keyring.count > 0,
         "has_google": bool(os.environ.get("GOOGLE_API_KEY") and os.environ.get("GOOGLE_CSE_ID")),
@@ -107,11 +108,87 @@ async def envcheck():
 _DOCS_PATH = os.path.join(os.path.dirname(__file__), "static", "docs.html")
 
 
+# ---------------------------------------------------------------------------
+# Password for the HOME / DOCS PAGE only. The API (/v1/*, /health, /files/*) stays open and keyless.
+# Open  https://<domain>/pwd?=<password>  (or type it into the form on "/") to unlock the page.
+# Change it with the DOCS_PASSWORD env var in Railway.
+# ---------------------------------------------------------------------------
+
+DOCS_PASSWORD = os.environ.get("DOCS_PASSWORD", "aharmax123")
+_DOCS_COOKIE = "ahar_docs"
+_DOCS_COOKIE_VALUE = __import__("hashlib").sha256(("ahar-docs:" + DOCS_PASSWORD).encode()).hexdigest()
+
+_LOGIN_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>AharAPI — locked</title>
+<style>
+:root{color-scheme:light dark;--bg:#fff;--fg:#111;--mut:#666;--bd:#d0d0d0;--ac:#111;--ac-fg:#fff;--err:#c0392b}
+@media (prefers-color-scheme:dark){:root{--bg:#0e0e10;--fg:#eee;--mut:#999;--bd:#333;--ac:#eee;--ac-fg:#111;--err:#ff6b5b}}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif}
+form{width:min(340px,90vw);display:grid;gap:12px}h1{font-size:1.2rem;margin:0}p{margin:0;color:var(--mut);font-size:.9rem}
+input,button{font:inherit;padding:10px 12px;border-radius:8px;border:1px solid var(--bd);background:transparent;color:var(--fg)}
+button{background:var(--ac);color:var(--ac-fg);border-color:var(--ac);cursor:pointer}.err{color:var(--err)}
+</style></head><body><form method="post" action="/pwd">
+<h1>⚡ AharAPI docs</h1><p>Enter the password to view this page. The API itself needs no password.</p>
+__ERR__<input type="password" name="password" placeholder="Password" autofocus required>
+<button type="submit">Open</button></form></body></html>"""
+
+
+def _docs_unlocked(request: Request) -> bool:
+    import hmac
+
+    return hmac.compare_digest(request.cookies.get(_DOCS_COOKIE, ""), _DOCS_COOKIE_VALUE)
+
+
+def _unlock_response(request: Request):
+    from fastapi.responses import RedirectResponse
+
+    resp = RedirectResponse("/", status_code=303)
+    resp.set_cookie(
+        _DOCS_COOKIE, _DOCS_COOKIE_VALUE, max_age=60 * 60 * 24 * 30, httponly=True, samesite="lax",
+        secure=request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https",
+    )
+    return resp
+
+
+def _password_ok(candidate: str) -> bool:
+    import hmac
+
+    return hmac.compare_digest((candidate or "").encode(), DOCS_PASSWORD.encode())
+
+
 @app.get("/", response_class=HTMLResponse)
 async def index(request: Request):
+    if not _docs_unlocked(request):
+        return HTMLResponse(_LOGIN_HTML.replace("__ERR__", ""), status_code=401)
     with open(_DOCS_PATH, encoding="utf-8") as f:
         html = f.read()
     return HTMLResponse(html.replace("__BASE__", _public_base(request)))
+
+
+@app.get("/pwd")
+async def docs_unlock_link(request: Request):
+    """/pwd?=PASSWORD (also ?pwd=, ?password=) -> sets the unlock cookie and opens the page."""
+    from urllib.parse import parse_qsl
+
+    pairs = parse_qsl(request.url.query, keep_blank_values=True)
+    candidates = [v for k, v in pairs if k in ("", "pwd", "password", "p")]
+    if not pairs and request.url.query:  # e.g. "/pwd?aharmax123"
+        candidates.append(request.url.query)
+    if any(_password_ok(c) for c in candidates):
+        return _unlock_response(request)
+    err = '<p class="err">Wrong password.</p>' if candidates else ""
+    return HTMLResponse(_LOGIN_HTML.replace("__ERR__", err), status_code=401)
+
+
+@app.post("/pwd")
+async def docs_unlock_form(request: Request):
+    from urllib.parse import parse_qs
+
+    body = (await request.body()).decode("utf-8", "ignore")
+    pw = (parse_qs(body).get("password") or [""])[0]
+    if _password_ok(pw):
+        return _unlock_response(request)
+    return HTMLResponse(_LOGIN_HTML.replace("__ERR__", '<p class="err">Wrong password.</p>'), status_code=401)
 
 
 @app.get("/v1/models")
@@ -131,6 +208,11 @@ async def status():
             "nvidia_keys": nvidia_keyring.count,
             "nvidia": nvidia_keyring.status(),
             "nvidia_models": providers.NVIDIA_MODELS,
+            "cloudflare_accounts": cf_keyring.count,
+            "cloudflare": cf_keyring.status(),
+            "cloudflare_models": providers.CLOUDFLARE_MODELS,
+            "cloudflare_image_models": list(providers.CLOUDFLARE_IMAGE_MODELS),
+            "cloudflare_whisper_models": list(providers.CLOUDFLARE_WHISPER_MODELS),
             "groq_keys": groq_keyring.count,
             "groq_rotation": groq_keyring.status(),
             "default_model": providers.DEFAULT_MODEL,
@@ -148,12 +230,13 @@ async def status():
 # ---------------------------------------------------------------------------
 
 ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
-_RINGS = {"gonka": gonka_keyring, "nvidia": nvidia_keyring, "groq": groq_keyring, "openrouter": keyring}
+_RINGS = {"gonka": gonka_keyring, "nvidia": nvidia_keyring, "groq": groq_keyring, "openrouter": keyring,
+          "cloudflare": cf_keyring}  # cloudflare "key" = account_id:api_token
 
 
 class KeyChange(BaseModel):
     provider: str = "gonka"
-    key: str | None = None      # key to add
+    key: str | None = None      # key to add (Cloudflare: "account_id:api_token")
     remove: str | None = None   # last 4+ characters of the key to remove
 
 
@@ -311,30 +394,30 @@ async def agent_run_endpoint(req: AgentRequest, request: Request):
 
 
 # ---------------------------------------------------------------------------
-# Image generation (NVIDIA Cosmos3 Nano, OpenAI-compatible /v1/images/generations)
+# Image generation (Cloudflare Workers AI: FLUX / Leonardo, OpenAI-compatible /v1/images/generations)
 # ---------------------------------------------------------------------------
 
 class ImageRequest(BaseModel):
     prompt: str = Field(..., min_length=1)
-    model: str = "cosmos3-nano"
+    model: str = "flux-1-schnell"        # flux-1-schnell | flux-2-klein-4b | flux-2-klein-9b | flux-2-dev | phoenix-1.0 | lucid-origin
     n: int = 1
-    size: str | None = None              # e.g. "1024x1024" -> 720 tier; <=512 -> 480 tier
-    resolution: str | None = None        # Cosmos native: "480" | "720" (overrides size)
-    negative_prompt: str | None = None
+    size: str | None = None              # e.g. "1024x1024" (default)
+    negative_prompt: str | None = None   # Leonardo models only
     seed: int | None = None
-    steps: int | None = None             # num_inference_steps
+    steps: int | None = None             # flux-1-schnell only (1-8)
     response_format: str = "url"         # "url" (default) or "b64_json"
     user: str | None = None
 
 
 @app.post("/v1/images/generations")
 async def image_generations(req: ImageRequest, request: Request):
-    if req.model.strip().lower() not in images.IMAGE_MODEL_ALIASES:
+    if not images.resolve_image_model(req.model):
         return JSONResponse(status_code=400, content={"error": {
-            "message": f"Unknown image model '{req.model}'. Use 'cosmos3-nano'.", "type": "invalid_request_error"}})
+            "message": f"Unknown image model '{req.model}'. Use one of: {', '.join(providers.CLOUDFLARE_IMAGE_MODELS)}.",
+            "type": "invalid_request_error"}})
     try:
         return await images.generate_images(
-            req.prompt, n=req.n, size=req.size, resolution=req.resolution,
+            req.prompt, n=req.n, size=req.size, model=req.model,
             negative_prompt=req.negative_prompt or "", seed=req.seed, steps=req.steps,
             response_format=req.response_format, base_url=_public_base(request),
         )
@@ -343,7 +426,7 @@ async def image_generations(req: ImageRequest, request: Request):
 
 
 # ---------------------------------------------------------------------------
-# Audio transcription (Groq Whisper)
+# Audio transcription: Cloudflare Whisper (cf/whisper, cf/whisper-large-v3-turbo) or Groq Whisper
 # ---------------------------------------------------------------------------
 
 @app.post("/v1/audio/transcriptions")
@@ -358,6 +441,21 @@ async def transcribe_audio(
     data = await file.read()
     if not data:
         raise HTTPException(status_code=400, detail="Empty audio file")
+
+    cf_model = cloudflare.resolve_whisper(model)
+    if cf_model:  # "cf/whisper", "cf/whisper-large-v3-turbo" or "@cf/openai/whisper..."
+        try:
+            out = await cloudflare.transcribe(data, cf_model, language=language)
+        except providers.ProviderError as exc:
+            raise HTTPException(status_code=502, detail=str(exc))
+        if response_format == "text":
+            return PlainTextResponse(out["text"])
+        if response_format == "vtt":
+            return PlainTextResponse(out["vtt"], media_type="text/vtt")
+        if response_format == "verbose_json":
+            return {"task": "transcribe", "model": cf_model, **out}
+        return {"text": out["text"]}
+
     try:
         result = await providers.groq_transcribe(
             data, file.filename or "audio.m4a", model=model,
@@ -368,6 +466,38 @@ async def transcribe_audio(
     if response_format == "verbose_json":
         return JSONResponse(content=json.loads(result.model_dump_json()))
     return {"text": result.text}
+
+
+# ---------------------------------------------------------------------------
+# Embeddings (Cloudflare bge models, OpenAI-compatible /v1/embeddings)
+# ---------------------------------------------------------------------------
+
+class EmbeddingRequest(BaseModel):
+    model: str = "@cf/baai/bge-m3"
+    input: str | list[str]
+    user: str | None = None
+
+
+@app.post("/v1/embeddings")
+async def embeddings(req: EmbeddingRequest):
+    model_id = cloudflare.resolve_embedding_model(req.model)
+    if not model_id:
+        return JSONResponse(status_code=400, content={"error": {
+            "message": f"Unknown embedding model '{req.model}'. Use one of: {', '.join(providers.CLOUDFLARE_EMBEDDING_MODELS)}.",
+            "type": "invalid_request_error"}})
+    texts = [req.input] if isinstance(req.input, str) else list(req.input)
+    if not texts:
+        raise HTTPException(status_code=400, detail="input must not be empty")
+    try:
+        vectors = await cloudflare.embed(model_id, texts)
+    except providers.ProviderError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    return {
+        "object": "list",
+        "model": model_id,
+        "data": [{"object": "embedding", "index": i, "embedding": v} for i, v in enumerate(vectors)],
+        "usage": {"prompt_tokens": 0, "total_tokens": 0},
+    }
 
 
 # ---------------------------------------------------------------------------

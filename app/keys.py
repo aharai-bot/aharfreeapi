@@ -82,13 +82,17 @@ class KeyRing:
             self.usage[key] = self.usage.get(key, 0) + 1
             return key
 
-    def mark_failure(self, key, hard=False):
-        """Record a failure. hard=True (e.g. 401/402/429) starts the cooldown at once."""
+    def mark_failure(self, key, hard=False, cooldown=None):
+        """Record a failure. hard=True (e.g. 401/402/429) starts the cooldown at once.
+
+        ``cooldown`` (seconds) overrides the default, e.g. a Cloudflare account that
+        used up its daily free quota can rest for an hour instead of 30 seconds.
+        """
         with self.lock:
             f = self.failures.get(key, 0) + 1
             self.failures[key] = f
             if hard or f >= self.max_failures:
-                self.cooldown_until[key] = time.time() + self.cooldown_seconds
+                self.cooldown_until[key] = time.time() + (cooldown or self.cooldown_seconds)
                 self.failures[key] = 0
 
     def mark_success(self, key):

@@ -1,4 +1,5 @@
-"""Providers: OpenRouter (rotated keys, free text models) + Groq (image understanding, Whisper audio).
+"""Providers: OpenRouter (rotated keys, free text models) + Groq (image understanding, Whisper audio)
++ Cloudflare Workers AI (many accounts, rotated: chat, image generation, Whisper, embeddings).
 
 All image/vision requests are served by Groq. OpenRouter is used for text-only chat.
 
@@ -9,6 +10,7 @@ provider-agnostic.
 """
 import json
 import os
+import re
 import time
 import uuid
 
@@ -68,6 +70,82 @@ NVIDIA_REASONING_EFFORT = os.environ.get("NVIDIA_REASONING_EFFORT", "")
 # NVIDIA_API_KEYS=key1,key2 (or NVIDIA_API_KEY, or NVIDIA_API_KEY_1, NVIDIA_API_KEY_2, ...)
 nvidia_keyring = KeyRing(("NVIDIA_API_KEYS", "NVIDIA_API_KEY"), numbered_prefix="NVIDIA_API_KEY")
 
+# ---- Cloudflare Workers AI (MANY accounts, rotated) --------------------------
+# Every account is one "ACCOUNT_ID:API_TOKEN" entry in the key ring, so rotation + failover
+# work exactly like the other providers: account1, account2, ..., accountN, account1, ...
+# Configure with any of (they can be combined):
+#   CLOUDFLARE_ACCOUNTS=acct1:token1,acct2:token2
+#   CLOUDFLARE_ACCOUNT_1=acct1:token1 , CLOUDFLARE_ACCOUNT_2=acct2:token2 , ...
+#   CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN              (single account)
+#   CLOUDFLARE_ACCOUNT_ID_1 + CLOUDFLARE_API_TOKEN_1 , ..._2   (numbered pairs)
+CF_API_BASE = os.environ.get("CLOUDFLARE_API_BASE", "https://api.cloudflare.com/client/v4").rstrip("/")
+# An account that used up its daily free neurons rests this long (quota resets 00:00 UTC).
+CF_QUOTA_COOLDOWN = int(os.environ.get("CLOUDFLARE_QUOTA_COOLDOWN", "3600"))
+
+_CF_DEFAULT_CHAT_MODELS = (
+    "@cf/openai/gpt-oss-120b,@cf/openai/gpt-oss-20b,@cf/meta/llama-3.3-70b-instruct-fp8-fast,"
+    "@cf/meta/llama-4-scout-17b-16e-instruct,@cf/meta/llama-3.2-11b-vision-instruct,@cf/meta/llama-guard-3-8b,"
+    "@cf/qwen/qwen3.8-27b,@cf/qwen/qwen2.5-coder-32b-instruct,@cf/deepseek-ai/deepseek-v4.1-flash-1017,"
+    "@cf/zai-org/glm-5.3,@cf/zai-org/glm-4.7-flash,@cf/google/gemma-4-26b-a4b-it,"
+    "@cf/mistralai/mistral-small-3.1-24b-instruct,@cf/ibm-granite/granite-4.0-h-micro,"
+    "@cf/thinkingmachines/inkling-2-small,@cf/swiss-ai/apertus-v1.5-8b,@cf/utter-project/eurollm-9b-it,"
+    "@cf/aisingapore/gemma-sea-lion-v4-27b-it,@cf/daily-co/phonellm-mini-alpha-2,"
+    "@cf/cloudflare/clairic,@cf/cloudflare/clairic-flash,@cf/cloudflare/clef,@cf/cloudflare/clef-flash,"
+    "@cf/cloudflare/clef-omni"
+)
+CLOUDFLARE_MODELS = [
+    m.strip() for m in os.environ.get("CLOUDFLARE_MODELS", _CF_DEFAULT_CHAT_MODELS).split(",") if m.strip()
+]
+# short name -> full model id
+CLOUDFLARE_IMAGE_MODELS = {
+    "flux-1-schnell": "@cf/black-forest-labs/flux-1-schnell",
+    "flux-2-klein-4b": "@cf/black-forest-labs/flux-2-klein-4b",
+    "flux-2-klein-9b": "@cf/black-forest-labs/flux-2-klein-9b",
+    "flux-2-dev": "@cf/black-forest-labs/flux-2-dev",
+    "phoenix-1.0": "@cf/leonardo/phoenix-1.0",
+    "lucid-origin": "@cf/leonardo/lucid-origin",
+}
+CLOUDFLARE_WHISPER_MODELS = {
+    "whisper": "@cf/openai/whisper",
+    "whisper-large-v3-turbo": "@cf/openai/whisper-large-v3-turbo",
+}
+CLOUDFLARE_EMBEDDING_MODELS = [
+    "@cf/baai/bge-m3", "@cf/baai/bge-small-en-v1.5", "@cf/baai/bge-base-en-v1.5", "@cf/baai/bge-large-en-v1.5",
+]
+
+cf_keyring = KeyRing(("CLOUDFLARE_ACCOUNTS",), numbered_prefix="CLOUDFLARE_ACCOUNT")
+for _sfx in [""] + [f"_{i}" for i in range(1, 51)]:
+    _a = (os.environ.get(f"CLOUDFLARE_ACCOUNT_ID{_sfx}") or "").strip()
+    _t = (os.environ.get(f"CLOUDFLARE_API_TOKEN{_sfx}") or "").strip()
+    if _a and _t:
+        cf_keyring.add(f"{_a}:{_t}")
+
+
+def cf_split(entry):
+    """"ACCOUNT_ID:API_TOKEN" -> (account_id, token)."""
+    acct, sep, token = (entry or "").partition(":")
+    acct, token = acct.strip(), token.strip()
+    if not sep or not acct or not token:
+        raise ProviderError("Cloudflare entries must look like ACCOUNT_ID:API_TOKEN")
+    return acct, token
+
+
+def cf_error_for(status, body, label="Cloudflare"):
+    """Map a failed Cloudflare HTTP response to the right exception (rotate account or give up)."""
+    low = (body or "").lower()
+    # error 4006 = the account's free daily neuron allowance is used up -> long rest, go to next account
+    if re.search(r'"code"\s*:\s*4006', body or "") or "daily free allocation" in low:
+        return ProviderAuthError(f"{label} account out of free neurons today: HTTP {status}: {body}",
+                                 hard=True, cooldown=CF_QUOTA_COOLDOWN)
+    if status in (401, 403):
+        return ProviderAuthError(f"{label} account/token rejected: HTTP {status}: {body}", hard=True)
+    if status == 429:
+        return ProviderAuthError(f"{label} rate limit: HTTP 429: {body}")
+    if status == 408 or status >= 500:
+        return ProviderRetryable(f"{label} server error HTTP {status}: {body}")
+    return ProviderError(f"{label} error HTTP {status}: {body}")
+
+
 # ---- Groq keys (rotated too) ------------------------------------------------
 # GROQ_API_KEYS=key1,key2 (or GROQ_API_KEY, or GROQ_API_KEY_1, GROQ_API_KEY_2, ...)
 groq_keyring = KeyRing(("GROQ_API_KEYS", "GROQ_API_KEY"), numbered_prefix="GROQ_API_KEY")
@@ -84,9 +162,10 @@ class ProviderRetryable(ProviderError):
 class ProviderAuthError(ProviderRetryable):
     """Key rejected / out of credit / rate limited: try the next key."""
 
-    def __init__(self, msg, hard=False):
+    def __init__(self, msg, hard=False, cooldown=None):
         super().__init__(msg)
         self.hard = hard
+        self.cooldown = cooldown  # optional custom rest time (seconds) for this key
 
 
 class ModelNotAllowed(ProviderError):
@@ -176,6 +255,31 @@ def _match_nvidia(name):
     return _match_models(name, NVIDIA_MODELS, ("nim", "nvidia"), aliases=False)
 
 
+def _match_cloudflare(name):
+    """Map a requested name to a Cloudflare model id.
+
+    Accepts the full id (``@cf/openai/gpt-oss-120b``), ``cf/<id without @cf/>``,
+    ``cf/<short name>`` (``cf/gpt-oss-120b``), and passes unknown ids through so
+    new Cloudflare models work without editing the list.
+    """
+    n = (name or "").strip()
+    low = n.lower()
+    for pre in ("cloudflare/", "cloudflare:", "cf/", "cf:"):
+        if low.startswith(pre):
+            n, low = n[len(pre):], low[len(pre):]
+            break
+    if low.startswith("@cf/"):
+        return n
+    for m in CLOUDFLARE_MODELS:
+        ml = m.lower()
+        if low in (ml, ml[4:], ml.split("/")[-1]):
+            return m
+    hits = [m for m in CLOUDFLARE_MODELS if low and low in m.lower()]
+    if len(hits) == 1:
+        return hits[0]
+    return "@cf/" + n if "/" in n else n
+
+
 async def resolve_model(model, has_image=False):
     """Return "provider:model_id". Raises ModelNotAllowed for paid models.
 
@@ -187,6 +291,10 @@ async def resolve_model(model, has_image=False):
 
     if low.startswith(("groq/", "groq:")):
         return "groq:" + model[5:]
+
+    # Cloudflare Workers AI: "@cf/<vendor>/<model>", "cf/<model>" or "cloudflare/<model>"
+    if low.startswith(("@cf/", "cf/", "cf:", "cloudflare/", "cloudflare:")):
+        return f"cloudflare:{_match_cloudflare(model)}"
 
     # explicit prefixes first, then exact ids, then Gonka short aliases
     if low.startswith(("nim/", "nim:", "nvidia:")):
@@ -247,11 +355,21 @@ async def available_models():
         {"id": f"groq/{GROQ_WHISPER_MODEL}", "object": "model", "owned_by": "groq",
          "description": "Audio transcription only (Whisper via Groq)"},
     ]
-    data.append({"id": "cosmos3-nano", "object": "model", "owned_by": "nvidia", "image_generation": True,
-                 "description": "Image generation (NVIDIA Cosmos3 Nano) via POST /v1/images/generations"})
     for m in NVIDIA_MODELS:
         data.append({"id": m, "object": "model", "owned_by": "nvidia",
                      "description": "NVIDIA NIM model (also usable as nim/" + m.split("/")[-1] + ")"})
+    for m in CLOUDFLARE_MODELS:
+        data.append({"id": m, "object": "model", "owned_by": "cloudflare",
+                     "description": "Cloudflare Workers AI chat model (also usable as cf/" + m.split("/")[-1] + ")"})
+    for short, full in CLOUDFLARE_IMAGE_MODELS.items():
+        data.append({"id": full, "object": "model", "owned_by": "cloudflare", "image_generation": True,
+                     "description": f"Image generation via POST /v1/images/generations (model: {short})"})
+    for short, full in CLOUDFLARE_WHISPER_MODELS.items():
+        data.append({"id": full, "object": "model", "owned_by": "cloudflare", "audio_transcription": True,
+                     "description": f"Speech-to-text via POST /v1/audio/transcriptions (model: cf/{short})"})
+    for m in CLOUDFLARE_EMBEDDING_MODELS:
+        data.append({"id": m, "object": "model", "owned_by": "cloudflare", "embeddings": True,
+                     "description": "Text embeddings via POST /v1/embeddings"})
     for m in GONKA_MODELS:
         data.append({"id": m, "object": "model", "owned_by": "gonka",
                      "description": "Gonka model (also usable as gonka/" + m + ")"})
@@ -304,6 +422,8 @@ async def _openai_once(label, base_url, key, payload, headers=None):
                 if resp.status_code != 200:
                     body = (await resp.aread())[:500].decode("utf-8", "ignore")
                     code = resp.status_code
+                    if label == "Cloudflare":
+                        raise cf_error_for(code, body)
                     if code in (401, 402, 403):
                         raise ProviderAuthError(f"{label} key rejected / no credit: HTTP {code}: {body}", hard=True)
                     if code == 429:
@@ -359,7 +479,8 @@ async def _rotating_chat(label, ring, base_url, model, messages, tools=None, tem
         started = False
         try:
             headers = header_fn(key) if header_fn else None
-            async for obj in _openai_once(label, base_url, key, payload, headers):
+            url = base_url(key) if callable(base_url) else base_url  # per-key URL (Cloudflare accounts)
+            async for obj in _openai_once(label, url, key, payload, headers):
                 if obj.get("error"):
                     err = obj["error"]
                     msg = err.get("message", err) if isinstance(err, dict) else err
@@ -371,7 +492,7 @@ async def _rotating_chat(label, ring, base_url, model, messages, tools=None, tem
             ring.mark_success(key)
             return
         except ProviderAuthError as exc:
-            ring.mark_failure(key, hard=exc.hard)
+            ring.mark_failure(key, hard=exc.hard, cooldown=exc.cooldown)
             last_err = exc
             if started:
                 raise
@@ -398,6 +519,18 @@ async def gonka_chat(model, messages, **kw):
         "Gonka", gonka_keyring, GONKA_BASE_URL, model, messages,
         header_fn=lambda key: {"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
         env_hint="GONKA_API_KEYS", **kw,
+    ):
+        yield c
+
+
+async def cloudflare_chat(model, messages, **kw):
+    """Cloudflare Workers AI (OpenAI-compatible endpoint), rotating across all configured accounts."""
+    async for c in _rotating_chat(
+        "Cloudflare", cf_keyring,
+        lambda key: f"{CF_API_BASE}/accounts/{cf_split(key)[0]}/ai/v1",
+        model, messages,
+        header_fn=lambda key: {"Authorization": f"Bearer {cf_split(key)[1]}", "Content-Type": "application/json"},
+        env_hint="CLOUDFLARE_ACCOUNTS (account_id:api_token,account_id:api_token,...)", **kw,
     ):
         yield c
 
@@ -588,6 +721,8 @@ def chat_stream(provider, model, messages, **kw):
         return gonka_chat(model, messages, **kw)
     if provider == "nvidia":
         return nvidia_chat(model, messages, **kw)
+    if provider == "cloudflare":
+        return cloudflare_chat(model, messages, **kw)
     return openrouter_chat(model, messages, **kw)
 
 

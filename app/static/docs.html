@@ -131,8 +131,8 @@ footer{margin-top:60px;padding-top:20px;border-top:1px solid var(--line);color:v
     <div class="card"><h4>💬 Chat &amp; streaming</h4><p>Token-by-token SSE streaming, reasoning tokens as <code>reasoning_content</code>.</p></div>
     <div class="card"><h4>🛠️ Tool calling</h4><p>Standard OpenAI <code>tools</code> on every text model.</p></div>
     <div class="card"><h4>👁️ Vision</h4><p>Send images by URL or base64; served by Groq vision models.</p></div>
-    <div class="card"><h4>🎨 Image generation</h4><p>NVIDIA Cosmos3 Nano, returns a public JPEG link.</p></div>
-    <div class="card"><h4>🎙️ Audio</h4><p>Whisper speech-to-text, OpenAI-compatible.</p></div>
+    <div class="card"><h4>🎨 Image generation</h4><p>FLUX and Leonardo on Cloudflare, returns a public image link.</p></div>
+    <div class="card"><h4>🎙️ Audio</h4><p>Whisper speech-to-text (Groq + 2 Cloudflare models), OpenAI-compatible.</p></div>
     <div class="card"><h4>🤖 Agent</h4><p>Runs shell commands, creates files and gives you download links.</p></div>
   </div>
 </section>
@@ -154,6 +154,7 @@ footer{margin-top:60px;padding-top:20px;border-top:1px solid var(--line);color:v
     <tr><td><code>ahari</code>, <code>gpt-4o</code>, any unknown bare name</td><td>Default free model (OpenRouter free router)</td></tr>
     <tr><td><code>minimax</code>, <code>deepseek</code>, <code>glm</code>, <code>gonka/&lt;id&gt;</code></td><td>Gonka models</td></tr>
     <tr><td>Exact NVIDIA id, or <code>nim/&lt;short name&gt;</code> (e.g. <code>nim/glm-5.3-flash</code>)</td><td>NVIDIA NIM models</td></tr>
+    <tr><td><code>@cf/&lt;vendor&gt;/&lt;model&gt;</code>, <code>cf/&lt;short name&gt;</code> (e.g. <code>cf/gpt-oss-120b</code>)</td><td>Cloudflare Workers AI models</td></tr>
     <tr><td><code>groq/&lt;model&gt;</code></td><td>A Groq model directly</td></tr>
     <tr><td>Any request containing an image, or <code>ahari-vision</code></td><td>Groq vision model</td></tr>
     <tr><td><code>&lt;provider&gt;/&lt;model&gt;:free</code></td><td>That OpenRouter free model</td></tr>
@@ -188,25 +189,25 @@ footer{margin-top:60px;padding-top:20px;border-top:1px solid var(--line);color:v
 <section id="images">
   <h2>Image generation</h2>
   <div class="endpoint"><span class="method post">POST</span>/v1/images/generations</div>
-  <p class="lead">Powered by NVIDIA Cosmos3 Nano. Returns a public link to a JPEG (invisible SynthID watermark added by NVIDIA).</p>
+  <p class="lead">Powered by Cloudflare Workers AI. Models: <code>flux-1-schnell</code> (default), <code>flux-2-klein-4b</code>, <code>flux-2-klein-9b</code>, <code>flux-2-dev</code>, <code>phoenix-1.0</code>, <code>lucid-origin</code>. Returns a public link to the image.</p>
   <div class="code" data-snip="image"></div>
   <table>
     <tr><th>Field</th><th>Description</th></tr>
     <tr><td><code>prompt</code></td><td>Required.</td></tr>
-    <tr><td><code>negative_prompt</code></td><td>What to avoid.</td></tr>
+    <tr><td><code>model</code></td><td>One of the models above (default <code>flux-1-schnell</code>).</td></tr>
     <tr><td><code>n</code></td><td>1 to 4 images (default 1).</td></tr>
-    <tr><td><code>size</code></td><td>OpenAI-style, e.g. <code>1024x1024</code> uses the 720 tier; <code>512x512</code> or smaller uses 480.</td></tr>
-    <tr><td><code>resolution</code></td><td>Cosmos native: <code>"480"</code> or <code>"720"</code> (overrides <code>size</code>).</td></tr>
-    <tr><td><code>seed</code>, <code>steps</code></td><td>Optional (<code>steps</code> = <code>num_inference_steps</code>).</td></tr>
+    <tr><td><code>size</code></td><td>OpenAI-style, e.g. <code>1024x1024</code> (default). Ignored by <code>flux-1-schnell</code>.</td></tr>
+    <tr><td><code>negative_prompt</code></td><td>Leonardo models only.</td></tr>
+    <tr><td><code>seed</code>, <code>steps</code></td><td>Optional (<code>steps</code> 1 to 8, <code>flux-1-schnell</code> only).</td></tr>
     <tr><td><code>response_format</code></td><td><code>url</code> (default) or <code>b64_json</code>.</td></tr>
   </table>
-  <div class="note warn">Prompts can be rejected by NVIDIA's safety filters. Generation can take a while; use <code>"resolution":"480"</code> for faster results.</div>
+  <div class="note warn">Prompts can be rejected by Cloudflare's safety filters. <code>flux-1-schnell</code> is the fastest.</div>
 </section>
 
 <section id="audio">
   <h2>Audio transcription</h2>
   <div class="endpoint"><span class="method post">POST</span>/v1/audio/transcriptions</div>
-  <p class="lead">Whisper (<code>whisper-large-v3-turbo</code>) via multipart upload. Optional: <code>language</code>, <code>temperature</code>, <code>response_format</code> (<code>json</code>, <code>verbose_json</code>, <code>text</code>).</p>
+  <p class="lead">Whisper via multipart upload. <code>model</code>: <code>whisper-large-v3-turbo</code> (Groq, default), <code>cf/whisper</code> or <code>cf/whisper-large-v3-turbo</code> (Cloudflare). Optional: <code>language</code>, <code>temperature</code>, <code>response_format</code> (<code>json</code>, <code>verbose_json</code>, <code>text</code>, and <code>vtt</code> on Cloudflare).</p>
   <div class="code" data-snip="audio"></div>
 </section>
 
@@ -228,7 +229,7 @@ footer{margin-top:60px;padding-top:20px;border-top:1px solid var(--line);color:v
     <tr><td><code>terminal</code></td><td>Run any shell command in the sandbox (with timeout).</td></tr>
     <tr><td><code>write_file</code> · <code>read_file</code> · <code>list_files</code></td><td>Work with files in the sandbox.</td></tr>
     <tr><td><code>serve_file</code></td><td>Create a public link to a sandbox file.</td></tr>
-    <tr><td><code>generate_image</code></td><td>Create an image with Cosmos3 Nano and return its link.</td></tr>
+    <tr><td><code>generate_image</code></td><td>Create an image with FLUX (Cloudflare) and return its link.</td></tr>
     <tr><td><code>web_search</code></td><td>Google Custom Search (when configured).</td></tr>
   </table>
 </section>
@@ -249,6 +250,7 @@ footer{margin-top:60px;padding-top:20px;border-top:1px solid var(--line);color:v
     <tr><td><span class="method post">POST</span><code>/v1/chat/completions</code></td><td>Chat, streaming, tools, vision.</td></tr>
     <tr><td><span class="method post">POST</span><code>/v1/images/generations</code></td><td>Image generation.</td></tr>
     <tr><td><span class="method post">POST</span><code>/v1/audio/transcriptions</code></td><td>Speech to text.</td></tr>
+    <tr><td><span class="method post">POST</span><code>/v1/embeddings</code></td><td>Text embeddings (Cloudflare bge).</td></tr>
     <tr><td><span class="method post">POST</span><code>/v1/agent/run</code></td><td>Autonomous agent.</td></tr>
     <tr><td><span class="method get">GET</span><code>/files/{path}</code></td><td>Download generated files.</td></tr>
     <tr><td><span class="method post">POST</span><code>/v1/admin/keys</code></td><td>Add or remove provider keys at runtime (needs <code>ADMIN_TOKEN</code>).</td></tr>
@@ -269,7 +271,7 @@ footer{margin-top:60px;padding-top:20px;border-top:1px solid var(--line);color:v
 
 <section id="rotation">
   <h2>Key rotation</h2>
-  <p class="lead">Behind the scenes every provider (OpenRouter, Gonka, NVIDIA, Groq) uses a pool of keys. Requests use the next key in turn, then loop back to the first. If a key is rejected, out of credit or rate-limited, the request is retried on the next key and the bad key rests for 30 seconds. Check <a href="/v1/status">/v1/status</a>.</p>
+  <p class="lead">Behind the scenes every provider (OpenRouter, Gonka, NVIDIA, Cloudflare, Groq) uses a pool of keys or accounts. Requests use the next key in turn, then loop back to the first. If a key is rejected, out of credit or rate-limited, the request is retried on the next key and the bad key rests for 30 seconds. Check <a href="/v1/status">/v1/status</a>.</p>
 </section>
 
 <section id="selfhost">
@@ -279,7 +281,8 @@ footer{margin-top:60px;padding-top:20px;border-top:1px solid var(--line);color:v
     <tr><th>Variable</th><th>Purpose</th></tr>
     <tr><td><code>OPENROUTER_API_KEYS</code></td><td>Comma-separated OpenRouter keys (free text models).</td></tr>
     <tr><td><code>GONKA_API_KEYS</code></td><td>Comma-separated Gonka keys.</td></tr>
-    <tr><td><code>NVIDIA_API_KEYS</code></td><td>Comma-separated NVIDIA keys (chat models + image generation).</td></tr>
+    <tr><td><code>NVIDIA_API_KEYS</code></td><td>Comma-separated NVIDIA keys (chat models).</td></tr>
+    <tr><td><code>CLOUDFLARE_ACCOUNTS</code></td><td>Comma-separated <code>account_id:api_token</code> pairs (chat, images, Whisper, embeddings).</td></tr>
     <tr><td><code>GROQ_API_KEYS</code></td><td>Comma-separated Groq keys (vision + audio).</td></tr>
     <tr><td><code>GOOGLE_API_KEY</code>, <code>GOOGLE_CSE_ID</code></td><td>Optional, enables agent web search.</td></tr>
     <tr><td><code>ADMIN_TOKEN</code></td><td>Optional, enables <code>/v1/admin/keys</code>.</td></tr>
@@ -330,8 +333,8 @@ S["vision"] = {
 };
 S["image"] = {
   curl: 'curl ' + V1 + '/images/generations \\\n  -H "Content-Type: application/json" \\\n  -d \'{"prompt":"a flying cat","size":"1024x1024"}\'\n# => {"data":[{"url":"' + BASE + '/files/images/<id>.jpg"}]}',
-  Python: 'img = client.images.generate(model="cosmos3-nano", prompt="a flying cat", size="1024x1024")\nprint(img.data[0].url)',
-  "Node.js": 'const img = await client.images.generate({ model: "cosmos3-nano", prompt: "a flying cat", size: "1024x1024" });\nconsole.log(img.data[0].url);'
+  Python: 'img = client.images.generate(model="flux-1-schnell", prompt="a flying cat", size="1024x1024")\nprint(img.data[0].url)',
+  "Node.js": 'const img = await client.images.generate({ model: "flux-1-schnell", prompt: "a flying cat", size: "1024x1024" });\nconsole.log(img.data[0].url);'
 };
 S["audio"] = {
   curl: 'curl ' + V1 + '/audio/transcriptions \\\n  -F "file=@meeting.m4a" \\\n  -F "model=whisper-large-v3-turbo"\n# => {"text": "..."}',
@@ -372,10 +375,10 @@ Array.prototype.forEach.call(document.querySelectorAll("[data-copy]"), function 
 
 // ---------- live models ----------
 fetch(V1 + "/models").then(function (r) { return r.json(); }).then(function (j) {
-  var groups = {}, names = { ahari: "AharAPI aliases", nvidia: "NVIDIA", gonka: "Gonka", groq: "Groq", openrouter: "OpenRouter (free)" };
+  var groups = {}, names = { ahari: "AharAPI aliases", cloudflare: "Cloudflare Workers AI", nvidia: "NVIDIA", gonka: "Gonka", groq: "Groq", openrouter: "OpenRouter (free)" };
   (j.data || []).forEach(function (m) { (groups[m.owned_by] = groups[m.owned_by] || []).push(m); });
   var host = document.getElementById("models-live"); host.textContent = "";
-  ["ahari", "gonka", "nvidia", "groq", "openrouter"].forEach(function (k) {
+  ["ahari", "cloudflare", "gonka", "nvidia", "groq", "openrouter"].forEach(function (k) {
     if (!groups[k]) return;
     var h = document.createElement("h3"); h.textContent = (names[k] || k) + " · " + groups[k].length; host.appendChild(h);
     var t = document.createElement("table");

@@ -6,7 +6,7 @@
 
 Chat · Streaming · Tool calling · Vision · Audio transcription · Terminal sandbox agent
 
-**Text on OpenRouter free models (rotated API keys) · Image understanding & audio on Groq**
+**Text on OpenRouter free models (rotated API keys) · Cloudflare Workers AI (many accounts) · Image understanding & audio on Groq**
 
 ---
 
@@ -70,14 +70,18 @@ curl https://api.aharbot.qzz.io/v1/chat/completions \
 | `GONKA_API_KEYS` | ✅ for Gonka models | Comma-separated Gonka keys (`key1,key2,key3`). Rotated round-robin with failover, same as OpenRouter. Also accepts `GONKA_API_KEY` or numbered `GONKA_API_KEY_1`, `GONKA_API_KEY_2`, ... so you can add keys one at a time. |
 | `GONKA_BASE_URL` | ❌ | Default `https://proxy.gonkabroker.com/v1` |
 | `GONKA_MODELS` | ❌ | Comma-separated Gonka model ids. Default `MiniMaxAI/MiniMax-M2.7,deepseek-ai/DeepSeek-V4-Flash-0731,zai-org/GLM-5.3-Flash` |
+| `DOCS_PASSWORD` | ❌ | Password for the home/docs page only (default `aharmax123`). Unlock with `https://<domain>/pwd?=<password>` or the form on `/`. The API (`/v1/*`, `/health`, `/files/*`) never needs a password. |
 | `ADMIN_TOKEN` | ❌ | Enables `POST /v1/admin/keys` to add/remove keys at runtime (see below). Disabled if unset. |
 | `NVIDIA_API_KEYS` | ✅ for NVIDIA models | Comma-separated NVIDIA NIM keys (`nvapi-...`, from [build.nvidia.com](https://build.nvidia.com)). Rotated + failover. Also `NVIDIA_API_KEY` or `NVIDIA_API_KEY_1`, `NVIDIA_API_KEY_2`, ... |
 | `NVIDIA_BASE_URL` | ❌ | Default `https://integrate.api.nvidia.com/v1` |
 | `NVIDIA_MODELS` | ❌ | Comma-separated NVIDIA model ids (default: the six listed in the Models table) |
 | `NVIDIA_REASONING_EFFORT` | ❌ | Optional `low` / `medium` / `high`. Sent to NVIDIA models; automatically retried without it if a model rejects it. |
-| `NVIDIA_IMAGE_URL` | ❌ | Default `https://ai.api.nvidia.com/v1/cosmos/nvidia/cosmos3-nano` |
-| `IMAGE_RESOLUTION` | ❌ | Default `720`. Use `480` for faster generation |
-| `IMAGE_TIMEOUT` | ❌ | Default `300` seconds (includes polling when NVIDIA queues the request) |
+| `CLOUDFLARE_ACCOUNTS` | ✅ for Cloudflare models, images, Whisper, embeddings | **Many accounts:** `account_id:api_token,account_id:api_token,...`. Rotated round-robin with failover (bad token, rate limit, exhausted free quota → next account, then loops back to the first). Also accepts numbered `CLOUDFLARE_ACCOUNT_1=id:token`, `CLOUDFLARE_ACCOUNT_2=...`, or pairs `CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID_1` + `CLOUDFLARE_API_TOKEN_1`, ... |
+| `CLOUDFLARE_MODELS` | ❌ | Comma-separated Cloudflare chat model ids (default: all Cloudflare text-generation models, see Models table) |
+| `CLOUDFLARE_QUOTA_COOLDOWN` | ❌ | Default `3600`. Seconds an account rests after using up its daily free neurons (quota resets 00:00 UTC) |
+| `CLOUDFLARE_TIMEOUT` | ❌ | Default `180` seconds for image / Whisper / embedding requests |
+| `IMAGE_MODEL` | ❌ | Default image model, default `flux-1-schnell` |
+| `IMAGE_SIZE` | ❌ | Default `1024x1024` |
 | `GROQ_API_KEYS` | ✅ | **Multiple Groq keys**, comma-separated (`gsk_a,gsk_b,gsk_c`), rotated + failover for vision, chat and audio. Also `GROQ_API_KEY` or `GROQ_API_KEY_1`, `GROQ_API_KEY_2`, ... |
 | `GROQ_API_KEY` | ✅ (if not using `GROQ_API_KEYS`) | Required for **image understanding** and **audio transcription**. |
 | `GOOGLE_API_KEY` | ❌ | Needed only for the agent's `web_search` tool. |
@@ -86,7 +90,7 @@ curl https://api.aharbot.qzz.io/v1/chat/completions \
 | `GROQ_VISION_MODEL` | ❌ | Groq model used for every image request. Default `qwen/qwen3.8-27b`. |
 | `GROQ_VISION_FALLBACKS` | ❌ | Comma-separated backup Groq vision models tried if the main one is unavailable or rate limited. Default `qwen/qwen3.6-27b,meta-llama/llama-4-scout-17b-16e-instruct`. |
 | `GROQ_REASONING_FORMAT` | ❌ | Optional (`hidden`, `parsed` or `raw`) — sent to Groq as `reasoning_format` to control Qwen thinking output. |
-| `GROQ_WHISPER_MODEL` | ❌ | Default `whisper-large-v3-turbo` |
+| `GROQ_WHISPER_MODEL` | ❌ | Default `whisper-large-v3-turbo` (Groq). Cloudflare Whisper is chosen with `cf/whisper` or `cf/whisper-large-v3-turbo` |
 | `AGENT_MODEL` | ❌ | Default `ahari`. Any alias or free model id; must support tool calling. |
 | `FALLBACK_MODELS` | ❌ | Comma-separated backup model ids OpenRouter tries if the main model fails. |
 | `ALLOW_PAID_MODELS` | ❌ | Default off. **Keep it off** on a public keyless API, otherwise anyone can spend your credits on paid models. |
@@ -118,8 +122,9 @@ uvicorn app.main:app --port 8000
 | `GET /v1/status` | Provider + key rotation + sandbox status |
 | `POST /v1/chat/completions` | OpenAI-compatible chat (streaming + tools + vision) |
 | `POST /v1/agent/run` | Autonomous agent (terminal + files + web search) |
-| `POST /v1/images/generations` | Image generation (NVIDIA Cosmos3 Nano, OpenAI-compatible) |
-| `POST /v1/audio/transcriptions` | Whisper speech-to-text |
+| `POST /v1/images/generations` | Image generation (Cloudflare FLUX / Leonardo, OpenAI-compatible) |
+| `POST /v1/audio/transcriptions` | Whisper speech-to-text (Groq or Cloudflare) |
+| `POST /v1/embeddings` | Text embeddings (Cloudflare bge models) |
 | `GET /files/{path}` | Public download of agent-created files |
 
 ### Models
@@ -130,6 +135,7 @@ uvicorn app.main:app --port 8000
 | `ahari-vision` | Groq vision model (`GROQ_VISION_MODEL`) |
 | `MiniMaxAI/MiniMax-M2.7` · `deepseek-ai/DeepSeek-V4-Flash-0731` · `zai-org/GLM-5.3-Flash` | Gonka models (rotated `GONKA_API_KEYS`). Also work as `gonka/<id>` or short aliases `minimax`, `deepseek`, `glm` |
 | `nvidia/nemotron-3.5-bolt-e4b` · `nvidia/nemotron-3.5-lightning-30b-a3b` · `minimaxai/minimax-m3.1-flash` · `nvidia/nemotron-3.5-super-vl-120b-a12b` · `z-ai/glm-5.3-flash` · `nvidia/nemotron-3-ultra-550b-a55b` | NVIDIA NIM models (rotated `NVIDIA_API_KEYS`). Use the exact id, or `nim/<short name>` (e.g. `nim/glm-5.3-flash`, `nim/minimax`) |
+| `@cf/openai/gpt-oss-120b` · `@cf/meta/llama-3.3-70b-instruct-fp8-fast` · `@cf/qwen/qwen3.8-27b` · `@cf/zai-org/glm-5.3` · `@cf/google/gemma-4-26b-a4b-it` · `@cf/deepseek-ai/deepseek-v4.1-flash-1017` · … (22 text models, see `GET /v1/models`) | Cloudflare Workers AI (rotated across all `CLOUDFLARE_ACCOUNTS`). Use the full `@cf/...` id, `cf/<id without @cf/>`, or `cf/<short name>` (e.g. `cf/gpt-oss-120b`, `cf/llama-4-scout-17b-16e-instruct`). Unknown `@cf/...` ids pass through, so new Cloudflare models work immediately |
 | `<provider>/<model>:free` | Any free OpenRouter model directly, e.g. `meta-llama/llama-3.3-70b-instruct:free` — list them with `GET /v1/models` |
 | `groq/<model>` | Any Groq model directly, e.g. `groq/qwen/qwen3.8-27b` |
 | unknown bare name (e.g. `gpt-4o`) | Routes to the default free model. Paid OpenRouter models are rejected with HTTP 400 |
@@ -299,29 +305,41 @@ print(resp.choices[0].message.content)
 
 ## 🎨 Image generation
 
-Powered by NVIDIA **Cosmos3 Nano** (`text2image`), using your rotated `NVIDIA_API_KEYS`. Images are JPEGs saved in the sandbox and returned as public links (NVIDIA adds an invisible SynthID watermark).
+Powered by **Cloudflare Workers AI** text-to-image models, rotated across all your Cloudflare accounts. Images are saved in the sandbox and returned as public links.
+
+| `model` | Cloudflare model |
+|---|---|
+| `flux-1-schnell` (default, fastest) | `@cf/black-forest-labs/flux-1-schnell` |
+| `flux-2-klein-4b` | `@cf/black-forest-labs/flux-2-klein-4b` |
+| `flux-2-klein-9b` | `@cf/black-forest-labs/flux-2-klein-9b` |
+| `flux-2-dev` | `@cf/black-forest-labs/flux-2-dev` |
+| `phoenix-1.0` | `@cf/leonardo/phoenix-1.0` |
+| `lucid-origin` | `@cf/leonardo/lucid-origin` |
+
+`dall-e-3`, `gpt-image-1` and `ahari-image` map to the default model. You can also pass `cf/<short name>` or the full `@cf/...` id.
 
 ```bash
 curl https://api.aharbot.qzz.io/v1/images/generations \
   -H "Content-Type: application/json" \
-  -d '{"prompt":"a flying cat","size":"1024x1024","n":1}'
-# => {"data":[{"url":"https://api.aharbot.qzz.io/files/images/<id>.jpg"}], ...}
+  -d '{"prompt":"a flying cat","model":"flux-2-klein-9b","size":"1024x1024","n":1}'
+# => {"data":[{"url":"https://api.aharbot.qzz.io/files/images/<id>.png"}], ...}
 ```
 
 | Field | Description |
 |---|---|
 | `prompt` | Required |
-| `negative_prompt` | What to avoid |
+| `model` | See table above (default `flux-1-schnell`) |
 | `n` | 1–4 images (default 1) |
-| `size` | OpenAI-style, e.g. `1024x1024` → 720 tier; `512x512` or smaller → 480 tier |
-| `resolution` | Cosmos-native `"480"` or `"720"` (overrides `size`) |
-| `seed`, `steps` | Optional (`steps` = `num_inference_steps`) |
+| `size` | `1024x1024` (default). FLUX.2 and Leonardo models use it; `flux-1-schnell` ignores it |
+| `negative_prompt` | Leonardo models only (`phoenix-1.0`, `lucid-origin`) |
+| `steps` | `flux-1-schnell` only (1–8, default 4) |
+| `seed` | Optional |
 | `response_format` | `url` (default) or `b64_json` (also includes `url`) |
 
 ```python
 from openai import OpenAI
 client = OpenAI(base_url="https://api.aharbot.qzz.io/v1", api_key="unused")
-img = client.images.generate(model="cosmos3-nano", prompt="a flying cat", size="1024x1024")
+img = client.images.generate(model="flux-1-schnell", prompt="a flying cat", size="1024x1024")
 print(img.data[0].url)
 ```
 
@@ -331,82 +349,57 @@ The agent (`/v1/agent/run`) also has a `generate_image` tool, so it can create a
 
 ## 🎙️ Audio transcription
 
+Three Whisper options behind one endpoint:
+
+| `model` | Backend |
+|---|---|
+| `whisper-large-v3-turbo` (default) | Groq Whisper (`GROQ_API_KEYS`) |
+| `cf/whisper` | Cloudflare `@cf/openai/whisper` (rotated `CLOUDFLARE_ACCOUNTS`) |
+| `cf/whisper-large-v3-turbo` | Cloudflare `@cf/openai/whisper-large-v3-turbo` |
+
 ```bash
 curl https://api.aharbot.qzz.io/v1/audio/transcriptions \
-  -F "file=@meeting.m4a" \
-  -F "model=whisper-large-v3-turbo"
+  -F "file=@meeting.mp3" \
+  -F "model=cf/whisper-large-v3-turbo"
 # => {"text": "..."}
 ```
+
+`response_format`: `json` (default), `text`, `verbose_json` (adds `language`, `words`, `segments`, `vtt` on the Cloudflare models) or `vtt` (Cloudflare only).
 
 ```python
 from openai import OpenAI
 
 client = OpenAI(base_url="https://api.aharbot.qzz.io/v1", api_key="unused")
-with open("meeting.m4a", "rb") as f:
-    result = client.audio.transcriptions.create(model="whisper-large-v3-turbo", file=f)
+with open("meeting.mp3", "rb") as f:
+    result = client.audio.transcriptions.create(model="cf/whisper", file=f)
 print(result.text)
 ```
 
 ---
 
-## 🤖 Agent Mode — terminal sandbox + download links
-
-`POST /v1/agent/run` gives the AI superpowers: it can run real shell commands, install packages, create and edit files, run servers, search the web, and hand the user **public download links** to anything it created.
-
-### curl
+## 🧮 Embeddings
 
 ```bash
-curl https://api.aharbot.qzz.io/v1/agent/run \
+curl https://api.aharbot.qzz.io/v1/embeddings \
   -H "Content-Type: application/json" \
-  -d '{
-    "messages": [{"role": "user", "content": "Build a tiny HTML page, put a countdown timer in it, then give me the link to download it"}]
-  }'
+  -d '{"model":"@cf/baai/bge-m3","input":["hello","world"]}'
 ```
 
-The response is a stream of events:
-
-```
-event: tool        → {"type":"tool","name":"write_file","arguments":{...}}
-event: tool_result → {"type":"tool_result","name":"write_file","result":{...}}
-event: delta       → {"type":"delta","content":"..."}       (final answer tokens)
-event: done        → {"type":"done","content":"...", "usage":{...}, "steps":2}
-```
-
-Set `"stream": false` to get a single JSON response instead.
-
-### Agent tools
-
-| Tool | What it does |
-|---|---|
-| `terminal` | Run any shell command in the sandbox (with timeout, output returned to the model) |
-| `write_file` / `read_file` / `list_files` | Work with files inside `/app/sandbox` |
-| `serve_file` | Creates a public link like `https://api.aharbot.qzz.io/files/hello.py` |
-| `web_search` | Google Custom Search (needs `GOOGLE_API_KEY` + `GOOGLE_CSE_ID`) |
-
-Example request in Python:
-
-```python
-import json, requests
-
-r = requests.post("https://api.aharbot.qzz.io/v1/agent/run", json={
-    "messages": [{"role": "user", "content":
-        "Create a python script that prints the first 10 Fibonacci numbers, run it, and give me the download link"}],
-}, stream=True)
-
-for line in r.iter_lines():
-    if line:
-        print(line.decode())
-```
+Models: `@cf/baai/bge-m3`, `@cf/baai/bge-small-en-v1.5`, `@cf/baai/bge-base-en-v1.5`, `@cf/baai/bge-large-en-v1.5` (short names like `bge-m3` also work).
 
 ---
 
-## 🔑 How key rotation works
+## ☁️ Multiple Cloudflare accounts
 
-- `OPENROUTER_API_KEYS` is split on commas: `key1,key2,key3,...,key10`.
-- Every request takes the **next key in the ring**; after `key10` it loops back to `key1`.
-- On `401 / 402 / 403 / 429` (or 5xx / network failure) the request is **immediately retried with the next key**.
-- After 2 consecutive failures a key enters a **cooldown** (30s default, `KEY_COOLDOWN_SECONDS`), so exhausted keys are skipped instead of slowing everyone down.
-- Watch it live: `GET /v1/status` shows per-key usage and cooldowns.
+Each Cloudflare account gives you its own free daily allowance (10,000 neurons), so add as many as you like. In Railway → Variables:
+
+```
+CLOUDFLARE_ACCOUNTS=7803b935...:cfut_abc...,9a1c44e0...:cfut_def...,5b2d77f1...:cfut_ghi...
+```
+
+or one variable per account (easier to edit): `CLOUDFLARE_ACCOUNT_1=id:token`, `CLOUDFLARE_ACCOUNT_2=id:token`, ... or pairs: `CLOUDFLARE_ACCOUNT_ID_1` + `CLOUDFLARE_API_TOKEN_1`, `CLOUDFLARE_ACCOUNT_ID_2` + `CLOUDFLARE_API_TOKEN_2`, ...
+
+Requests go account 1 → 2 → 3 → back to 1. If an account's token is rejected, it is rate limited, or its free daily neurons run out (Cloudflare error `4006`), the request is retried on the next account and the bad one rests (`CLOUDFLARE_QUOTA_COOLDOWN`, default 1 hour). Chat, images, Whisper and embeddings all share the same rotation. Create each token at *dash.cloudflare.com → My Profile → API Tokens* with the **Workers AI** permission.
 
 ---
 
@@ -419,7 +412,7 @@ GONKA_API_KEYS=key1,key2,key3,key4
 OPENROUTER_API_KEYS=sk-or-v1-a,sk-or-v1-b
 ```
 
-The same works for NVIDIA and Groq (`NVIDIA_API_KEYS=nvapi-a,nvapi-b`, `GROQ_API_KEYS=gsk_a,gsk_b`).
+The same works for NVIDIA and Groq (`NVIDIA_API_KEYS=nvapi-a,nvapi-b`, `GROQ_API_KEYS=gsk_a,gsk_b`) and Cloudflare (`CLOUDFLARE_ACCOUNTS=acct1:token1,acct2:token2`).
 
 **At runtime (no redeploy, lost on restart):** set `ADMIN_TOKEN` in Railway, then:
 
@@ -435,7 +428,7 @@ curl https://api.aharbot.qzz.io/v1/admin/keys \
   -d '{"provider":"gonka","remove":"a1b2"}'
 ```
 
-`provider` is `gonka`, `nvidia`, `groq` or `openrouter`. Check rotation with `GET /v1/status`.
+`provider` is `gonka`, `nvidia`, `groq`, `cloudflare` or `openrouter`. For `cloudflare` the key is `account_id:api_token`. Check rotation with `GET /v1/status`.
 
 ---
 
@@ -457,7 +450,8 @@ curl https://api.aharbot.qzz.io/v1/admin/keys \
 │   ├── providers.py   # OpenRouter (rotated keys, text) + Groq (vision, Whisper), model routing
 │   ├── keys.py        # KeyRing: round-robin rotation + failover + cooldown
 │   ├── tools.py       # terminal / file / web-search tools + sandbox
-│   ├── images.py      # NVIDIA Cosmos3 Nano image generation
+│   ├── cloudflare.py  # Cloudflare Workers AI: multi-account images, Whisper, embeddings
+│   ├── images.py      # image generation (Cloudflare FLUX / Leonardo)
 │   ├── static/docs.html  # the docs home page served at /
 │   └── agent.py       # autonomous tool-calling agent loop
 ├── Dockerfile         # Railway build

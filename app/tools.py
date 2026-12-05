@@ -390,13 +390,13 @@ AGENT_TOOLS = [
         "type": "function",
         "function": {
             "name": "generate_image",
-            "description": "Generate an image from a text prompt (NVIDIA Cosmos3 Nano). Returns a public URL to the JPEG.",
+            "description": "Generate an image from a text prompt (Cloudflare Workers AI, FLUX by default). Returns a public URL to the image.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "prompt": {"type": "string", "description": "Detailed description of the image"},
                     "negative_prompt": {"type": "string", "description": "What to avoid (optional)"},
-                    "size": {"type": "string", "description": "Optional, e.g. 1024x1024 (720 tier) or 512x512 (480 tier)"},
+                    "size": {"type": "string", "description": "Optional, e.g. 1024x1024 (default) or 768x768"},
                 },
                 "required": ["prompt"],
             },
