@@ -1,5 +1,6 @@
 """Providers: OpenRouter (rotated keys, free text models) + Groq (image understanding, Whisper audio)
-+ Cloudflare Workers AI (many accounts, rotated: chat, image generation, Whisper, embeddings).
++ Cloudflare Workers AI (many accounts, rotated: chat, image generation, Whisper, embeddings)
++ FreeModel (freemodel.in: Claude / GPT / Gemini / Grok models on one OpenAI-compatible API, rotated keys).
 
 All image/vision requests are served by Groq. OpenRouter is used for text-only chat.
 
@@ -69,6 +70,34 @@ NVIDIA_MODELS = [
 NVIDIA_REASONING_EFFORT = os.environ.get("NVIDIA_REASONING_EFFORT", "")
 # NVIDIA_API_KEYS=key1,key2 (or NVIDIA_API_KEY, or NVIDIA_API_KEY_1, NVIDIA_API_KEY_2, ...)
 nvidia_keyring = KeyRing(("NVIDIA_API_KEYS", "NVIDIA_API_KEY"), numbered_prefix="NVIDIA_API_KEY")
+
+# ---- FreeModel (freemodel.in, OpenAI-compatible, rotated keys) ---------------
+# Only the Claude, GPT, Gemini and Grok families are exposed. Ids are exactly the ones on
+# https://freemodel.in/models (note: Haiku is "claude-haiku-5.5", the others use dashes).
+# Override the whole list with FREEMODEL_MODELS=id1,id2,... (e.g. to add a new model).
+FREEMODEL_BASE_URL = os.environ.get("FREEMODEL_BASE_URL", "https://freemodel.in/v1").rstrip("/")
+_FM_DEFAULT_MODELS = (
+    # Anthropic
+    "claude-opus-5-5,claude-sonnet-5-5,claude-sonnet-5,claude-haiku-5.5,"
+    # OpenAI
+    "gpt-6.2-astra,gpt-6-luna,gpt-6.2-sol,gpt-6.1-terra,gpt-5.6-terra,"
+    # Google
+    "gemini-4-argon,gemini-4-hydrogen,gemini-4-carbon,"
+    # xAI
+    "grok-4.6,grok-4.7,grok-4.5"
+)
+FREEMODEL_MODELS = [
+    m.strip() for m in os.environ.get("FREEMODEL_MODELS", _FM_DEFAULT_MODELS).split(",") if m.strip()
+]
+# Models included in FreeModel's free plan (1M free tokens); informational, shown in GET /v1/models.
+FREEMODEL_FREE_PLAN = {"claude-haiku-5.5", "gpt-6.2-astra", "gpt-6-luna", "grok-4.7"}
+# Short aliases, usable only with the "fm/" or "freemodel/" prefix (e.g. fm/claude).
+FREEMODEL_ALIASES = {
+    "claude": "claude-haiku-5.5", "haiku": "claude-haiku-5.5", "sonnet": "claude-sonnet-5-5",
+    "opus": "claude-opus-5-5", "gpt": "gpt-6-luna", "gemini": "gemini-4-hydrogen", "grok": "grok-4.7",
+}
+# FREEMODEL_API_KEYS=key1,key2 (or FREEMODEL_API_KEY, or FREEMODEL_API_KEY_1, FREEMODEL_API_KEY_2, ...)
+freemodel_keyring = KeyRing(("FREEMODEL_API_KEYS", "FREEMODEL_API_KEY"), numbered_prefix="FREEMODEL_API_KEY")
 
 # ---- Cloudflare Workers AI (MANY accounts, rotated) --------------------------
 # Every account is one "ACCOUNT_ID:API_TOKEN" entry in the key ring, so rotation + failover
@@ -258,6 +287,38 @@ def _match_nvidia(name):
     return _match_models(name, NVIDIA_MODELS, ("nim", "nvidia"), aliases=False)
 
 
+def _fm_norm(name):
+    """'Claude-Haiku-5.5' / 'claude-haiku-5-5' -> 'claude-haiku-5-5' (dots and dashes are interchangeable)."""
+    return (name or "").strip().lower().replace(".", "-").replace("_", "-")
+
+
+def _match_freemodel(name):
+    """Map a requested name to a FreeModel model id, or None.
+
+    Bare exact ids (``claude-haiku-5.5``, ``gpt-6-luna``) work as-is, and dots/dashes are
+    interchangeable (``claude-haiku-5-5`` -> ``claude-haiku-5.5``). With the ``fm/`` or
+    ``freemodel/`` prefix you can also use short aliases (``fm/claude``) and any id not in the
+    list is passed straight through, so new FreeModel models work without editing the code.
+    """
+    n = (name or "").strip()
+    low = n.lower()
+    explicit = False
+    for pre in ("freemodel/", "freemodel:", "fm/", "fm:"):
+        if low.startswith(pre):
+            n, low, explicit = n[len(pre):], low[len(pre):], True
+            break
+    norm = _fm_norm(n)
+    for m in FREEMODEL_MODELS:
+        if norm == _fm_norm(m):
+            return m
+    if explicit:
+        if low in FREEMODEL_ALIASES:
+            return FREEMODEL_ALIASES[low]
+        hits = [m for m in FREEMODEL_MODELS if norm and norm in _fm_norm(m)]
+        return hits[0] if len(hits) == 1 else n
+    return None
+
+
 def _match_cloudflare(name):
     """Map a requested name to a Cloudflare model id.
 
@@ -298,6 +359,12 @@ async def resolve_model(model, has_image=False):
     # Cloudflare Workers AI: "@cf/<vendor>/<model>", "cf/<model>" or "cloudflare/<model>"
     if low.startswith(("@cf/", "cf/", "cf:", "cloudflare/", "cloudflare:")):
         return f"cloudflare:{_match_cloudflare(model)}"
+
+    # FreeModel (Claude / GPT / Gemini / Grok): exact ids, or the fm/ / freemodel/ prefix.
+    # Checked before the vision shortcut so an explicit FreeModel model also receives images.
+    fm = _match_freemodel(model)
+    if fm:
+        return f"freemodel:{fm}"
 
     # explicit prefixes first, then exact ids, then Gonka short aliases
     if low.startswith(("nim/", "nim:", "nvidia:")):
@@ -373,6 +440,10 @@ async def available_models():
     for m in CLOUDFLARE_EMBEDDING_MODELS:
         data.append({"id": m, "object": "model", "owned_by": "cloudflare", "embeddings": True,
                      "description": "Text embeddings via POST /v1/embeddings"})
+    for m in FREEMODEL_MODELS:
+        data.append({"id": m, "object": "model", "owned_by": "freemodel",
+                     "free_plan": m in FREEMODEL_FREE_PLAN,
+                     "description": "FreeModel model (also usable as fm/" + m + ")"})
     for m in GONKA_MODELS:
         data.append({"id": m, "object": "model", "owned_by": "gonka",
                      "description": "Gonka model (also usable as gonka/" + m + ")"})
@@ -522,6 +593,16 @@ async def gonka_chat(model, messages, **kw):
         "Gonka", gonka_keyring, GONKA_BASE_URL, model, messages,
         header_fn=lambda key: {"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
         env_hint="GONKA_API_KEYS", **kw,
+    ):
+        yield c
+
+
+async def freemodel_chat(model, messages, **kw):
+    """FreeModel (Claude / GPT / Gemini / Grok), rotated keys with failover."""
+    async for c in _rotating_chat(
+        "FreeModel", freemodel_keyring, FREEMODEL_BASE_URL, model, messages,
+        header_fn=lambda key: {"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+        env_hint="FREEMODEL_API_KEYS", **kw,
     ):
         yield c
 
@@ -724,6 +805,8 @@ def chat_stream(provider, model, messages, **kw):
         return gonka_chat(model, messages, **kw)
     if provider == "nvidia":
         return nvidia_chat(model, messages, **kw)
+    if provider == "freemodel":
+        return freemodel_chat(model, messages, **kw)
     if provider == "cloudflare":
         return cloudflare_chat(model, messages, **kw)
     return openrouter_chat(model, messages, **kw)

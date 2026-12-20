@@ -39,6 +39,7 @@ curl https://api.aharbot.qzz.io/v1/chat/completions \
 
 ## ✨ Features
 
+- **Claude, GPT, Gemini & Grok via FreeModel** — [freemodel.in](https://freemodel.in/models) models (Claude Opus/Sonnet/Haiku 5.x, GPT-6.x, Gemini 4, Grok 4.x) behind the same keyless endpoint, with rotated `FREEMODEL_API_KEYS` and automatic failover. Streaming, tool calling and vision pass straight through.
 - **Free OpenRouter models** — text chat and tool calling run on OpenRouter's free models. Default is `openrouter/free` (OpenRouter picks an available free model per request); pin any specific free model with `DEFAULT_MODEL`.
 - **OpenAI-compatible API** — works with every language and library that speaks OpenAI's protocol: Python `openai`, curl, Node.js, Java, Go, Rust, PHP, JS fetch... no special SDK needed.
 - **100% free & keyless** for end users — all real API keys live only inside your Railway environment variables.
@@ -72,6 +73,9 @@ curl https://api.aharbot.qzz.io/v1/chat/completions \
 | `GONKA_MODELS` | ❌ | Comma-separated Gonka model ids. Default `MiniMaxAI/MiniMax-M2.7,deepseek-ai/DeepSeek-V4-Flash-0731,zai-org/GLM-5.3-Flash` |
 | `DOCS_PASSWORD` | ❌ | Password for the home/docs page only (default `aharmax123`). Unlock with `https://<domain>/pwd?=<password>` or the form on `/`. The API (`/v1/*`, `/health`, `/files/*`) never needs a password. |
 | `ADMIN_TOKEN` | ❌ | Enables `POST /v1/admin/keys` to add/remove keys at runtime (see below). Disabled if unset. |
+| `FREEMODEL_API_KEYS` | ✅ for Claude / GPT / Gemini / Grok models | Comma-separated FreeModel keys (`fm_...`, from [freemodel.in](https://freemodel.in)). Rotated round-robin with failover: key1 → key2 → … → keyN → key1; a rejected, out-of-quota or rate-limited key is skipped for a while. Also accepts `FREEMODEL_API_KEY` or numbered `FREEMODEL_API_KEY_1`, `FREEMODEL_API_KEY_2`, ... |
+| `FREEMODEL_BASE_URL` | ❌ | Default `https://freemodel.in/v1` |
+| `FREEMODEL_MODELS` | ❌ | Comma-separated FreeModel model ids. Default: the 15 Claude / GPT / Gemini / Grok ids in the Models table |
 | `NVIDIA_API_KEYS` | ✅ for NVIDIA models | Comma-separated NVIDIA NIM keys (`nvapi-...`, from [build.nvidia.com](https://build.nvidia.com)). Rotated + failover. Also `NVIDIA_API_KEY` or `NVIDIA_API_KEY_1`, `NVIDIA_API_KEY_2`, ... |
 | `NVIDIA_BASE_URL` | ❌ | Default `https://integrate.api.nvidia.com/v1` |
 | `NVIDIA_MODELS` | ❌ | Comma-separated NVIDIA model ids (default: the six listed in the Models table) |
@@ -133,6 +137,10 @@ uvicorn app.main:app --port 8000
 |---|---|
 | `ahari` (default) | `DEFAULT_MODEL` (default `openrouter/free`) — chat, tool calling; any request with an image is routed to Groq vision |
 | `ahari-vision` | Groq vision model (`GROQ_VISION_MODEL`) |
+| `claude-opus-5-5` · `claude-sonnet-5-5` · `claude-sonnet-5` · `claude-haiku-5.5` | **FreeModel — Anthropic Claude** (rotated `FREEMODEL_API_KEYS`) |
+| `gpt-6.2-astra` · `gpt-6-luna` · `gpt-6.2-sol` · `gpt-6.1-terra` · `gpt-5.6-terra` | **FreeModel — OpenAI GPT** |
+| `gemini-4-argon` · `gemini-4-hydrogen` · `gemini-4-carbon` | **FreeModel — Google Gemini** |
+| `grok-4.6` · `grok-4.7` · `grok-4.5` | **FreeModel — xAI Grok** |
 | `MiniMaxAI/MiniMax-M2.7` · `deepseek-ai/DeepSeek-V4-Flash-0731` · `zai-org/GLM-5.3-Flash` | Gonka models (rotated `GONKA_API_KEYS`). Also work as `gonka/<id>` or short aliases `minimax`, `deepseek`, `glm` |
 | `nvidia/nemotron-3.5-bolt-e4b` · `nvidia/nemotron-3.5-lightning-30b-a3b` · `minimaxai/minimax-m3.1-flash` · `nvidia/nemotron-3.5-super-vl-120b-a12b` · `z-ai/glm-5.3-flash` · `nvidia/nemotron-3-ultra-550b-a55b` | NVIDIA NIM models (rotated `NVIDIA_API_KEYS`). Use the exact id, or `nim/<short name>` (e.g. `nim/glm-5.3-flash`, `nim/minimax`) |
 | `@cf/openai/gpt-oss-120b` · `@cf/meta/llama-3.3-70b-instruct-fp8-fast` · `@cf/qwen/qwen3.8-27b` · `@cf/zai-org/glm-5.3` · `@cf/google/gemma-4-26b-a4b-it` · `@cf/deepseek-ai/deepseek-v4.1-flash-1017` · … (22 text models, see `GET /v1/models`) | Cloudflare Workers AI (rotated across all `CLOUDFLARE_ACCOUNTS`). Use the full `@cf/...` id, `cf/<id without @cf/>`, or `cf/<short name>` (e.g. `cf/gpt-oss-120b`, `cf/llama-4-scout-17b-16e-instruct`). Unknown `@cf/...` ids pass through, so new Cloudflare models work immediately |
@@ -143,6 +151,33 @@ uvicorn app.main:app --port 8000
 ---
 
 ## 💬 Usage Examples (every language)
+
+### Claude / GPT / Gemini / Grok (FreeModel)
+
+Use the exact model id. Dots and dashes are interchangeable (`claude-haiku-5.5` = `claude-haiku-5-5`). The `fm/` prefix also works and unlocks short aliases (`fm/claude`, `fm/sonnet`, `fm/opus`, `fm/gpt`, `fm/gemini`, `fm/grok`) and lets you use a brand-new FreeModel id that is not in the list yet.
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="https://api.aharbot.qzz.io/v1", api_key="unused")
+
+result = client.chat.completions.create(
+    model="claude-haiku-5.5",   # or gpt-6-luna, gemini-4-hydrogen, grok-4.7, ...
+    messages=[
+        {"role": "system", "content": "You are a helpful Python reviewer."},
+        {"role": "user", "content": "Is `if x == None:` good style?"},
+    ],
+)
+print(result.choices[0].message.content)
+```
+
+```bash
+curl https://api.aharbot.qzz.io/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"model":"claude-sonnet-5-5","stream":true,"messages":[{"role":"user","content":"Hi!"}]}'
+```
+
+> FreeModel's own plan limits apply to your keys (the free plan covers `claude-haiku-5.5`, `gpt-6.2-astra`, `gpt-6-luna` and `grok-4.7`). Some models can be in maintenance, see [freemodel.in/status](https://freemodel.in/status).
 
 ### curl — streaming chat
 
@@ -439,7 +474,7 @@ GONKA_API_KEYS=key1,key2,key3,key4
 OPENROUTER_API_KEYS=sk-or-v1-a,sk-or-v1-b
 ```
 
-The same works for NVIDIA and Groq (`NVIDIA_API_KEYS=nvapi-a,nvapi-b`, `GROQ_API_KEYS=gsk_a,gsk_b`) and Cloudflare (`CLOUDFLARE_ACCOUNTS=acct1:token1,acct2:token2`).
+The same works for FreeModel (`FREEMODEL_API_KEYS=fm_a,fm_b`), NVIDIA and Groq (`NVIDIA_API_KEYS=nvapi-a,nvapi-b`, `GROQ_API_KEYS=gsk_a,gsk_b`) and Cloudflare (`CLOUDFLARE_ACCOUNTS=acct1:token1,acct2:token2`).
 
 **At runtime (no redeploy, lost on restart):** set `ADMIN_TOKEN` in Railway, then:
 
@@ -455,7 +490,7 @@ curl https://api.aharbot.qzz.io/v1/admin/keys \
   -d '{"provider":"gonka","remove":"a1b2"}'
 ```
 
-`provider` is `gonka`, `nvidia`, `groq`, `cloudflare` or `openrouter`. For `cloudflare` the key is `account_id:api_token`. Check rotation with `GET /v1/status`.
+`provider` is `gonka`, `nvidia`, `freemodel`, `groq`, `cloudflare` or `openrouter`. For `cloudflare` the key is `account_id:api_token`. Check rotation with `GET /v1/status`.
 
 ---
 
@@ -474,13 +509,14 @@ curl https://api.aharbot.qzz.io/v1/admin/keys \
 ```
 ├── app/
 │   ├── main.py        # FastAPI app — all endpoints
-│   ├── providers.py   # OpenRouter (rotated keys, text) + Groq (vision, Whisper), model routing
+│   ├── providers.py   # OpenRouter, FreeModel (Claude/GPT/Gemini/Grok), Gonka, NVIDIA, Cloudflare, Groq + model routing
 │   ├── keys.py        # KeyRing: round-robin rotation + failover + cooldown
 │   ├── tools.py       # terminal / file / web-search tools + sandbox
 │   ├── cloudflare.py  # Cloudflare Workers AI: multi-account images, Whisper, embeddings
 │   ├── images.py      # image generation (Cloudflare FLUX / Leonardo)
 │   ├── static/docs.html  # the docs home page served at /
 │   └── agent.py       # autonomous tool-calling agent loop
+├── test_freemodel.py  # live smoke test for the FreeModel provider
 ├── Dockerfile         # Railway build
 ├── railway.toml       # Railway config (healthcheck, port)
 ├── requirements.txt

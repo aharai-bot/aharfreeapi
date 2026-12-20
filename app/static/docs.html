@@ -153,6 +153,7 @@ footer{margin-top:60px;padding-top:20px;border-top:1px solid var(--line);color:v
     <tr><th>You send</th><th>Goes to</th></tr>
     <tr><td><code>ahari</code>, <code>gpt-4o</code>, any unknown bare name</td><td>Default free model (OpenRouter free router)</td></tr>
     <tr><td><code>minimax</code>, <code>deepseek</code>, <code>glm</code>, <code>gonka/&lt;id&gt;</code></td><td>Gonka models</td></tr>
+    <tr><td>Exact FreeModel id (e.g. <code>claude-haiku-5.5</code>, <code>gpt-6-luna</code>, <code>gemini-4-hydrogen</code>, <code>grok-4.7</code>), or <code>fm/&lt;id or alias&gt;</code> (e.g. <code>fm/claude</code>)</td><td>FreeModel: Claude, GPT, Gemini and Grok models</td></tr>
     <tr><td>Exact NVIDIA id, or <code>nim/&lt;short name&gt;</code> (e.g. <code>nim/glm-5.3-flash</code>)</td><td>NVIDIA NIM models</td></tr>
     <tr><td><code>@cf/&lt;vendor&gt;/&lt;model&gt;</code>, <code>cf/&lt;short name&gt;</code> (e.g. <code>cf/gpt-oss-120b</code>)</td><td>Cloudflare Workers AI models</td></tr>
     <tr><td><code>groq/&lt;model&gt;</code></td><td>A Groq model directly</td></tr>
@@ -274,7 +275,7 @@ footer{margin-top:60px;padding-top:20px;border-top:1px solid var(--line);color:v
 
 <section id="rotation">
   <h2>Key rotation</h2>
-  <p class="lead">Behind the scenes every provider (OpenRouter, Gonka, NVIDIA, Cloudflare, Groq) uses a pool of keys or accounts. Requests use the next key in turn, then loop back to the first. If a key is rejected, out of credit or rate-limited, the request is retried on the next key and the bad key rests for 30 seconds. Check <a href="/v1/status">/v1/status</a>.</p>
+  <p class="lead">Behind the scenes every provider (OpenRouter, Gonka, NVIDIA, FreeModel, Cloudflare, Groq) uses a pool of keys or accounts. Requests use the next key in turn, then loop back to the first. If a key is rejected, out of credit or rate-limited, the request is retried on the next key and the bad key rests for 30 seconds. Check <a href="/v1/status">/v1/status</a>.</p>
 </section>
 
 <section id="selfhost">
@@ -285,6 +286,7 @@ footer{margin-top:60px;padding-top:20px;border-top:1px solid var(--line);color:v
     <tr><td><code>OPENROUTER_API_KEYS</code></td><td>Comma-separated OpenRouter keys (free text models).</td></tr>
     <tr><td><code>GONKA_API_KEYS</code></td><td>Comma-separated Gonka keys.</td></tr>
     <tr><td><code>NVIDIA_API_KEYS</code></td><td>Comma-separated NVIDIA keys (chat models).</td></tr>
+    <tr><td><code>FREEMODEL_API_KEYS</code></td><td>Comma-separated FreeModel keys (<code>fm_...</code>, from freemodel.in): Claude, GPT, Gemini and Grok models.</td></tr>
     <tr><td><code>CLOUDFLARE_ACCOUNTS</code></td><td>Comma-separated <code>account_id:api_token</code> pairs (chat, images, Whisper, embeddings).</td></tr>
     <tr><td><code>GROQ_API_KEYS</code></td><td>Comma-separated Groq keys (vision + audio).</td></tr>
     <tr><td><code>GOOGLE_API_KEY</code>, <code>GOOGLE_CSE_ID</code></td><td>Optional, enables agent web search.</td></tr>
@@ -378,10 +380,10 @@ Array.prototype.forEach.call(document.querySelectorAll("[data-copy]"), function 
 
 // ---------- live models ----------
 fetch(V1 + "/models").then(function (r) { return r.json(); }).then(function (j) {
-  var groups = {}, names = { ahari: "AharAPI aliases", cloudflare: "Cloudflare Workers AI", nvidia: "NVIDIA", gonka: "Gonka", groq: "Groq", openrouter: "OpenRouter (free)" };
+  var groups = {}, names = { ahari: "AharAPI aliases", freemodel: "FreeModel (Claude · GPT · Gemini · Grok)", cloudflare: "Cloudflare Workers AI", nvidia: "NVIDIA", gonka: "Gonka", groq: "Groq", openrouter: "OpenRouter (free)" };
   (j.data || []).forEach(function (m) { (groups[m.owned_by] = groups[m.owned_by] || []).push(m); });
   var host = document.getElementById("models-live"); host.textContent = "";
-  ["ahari", "cloudflare", "gonka", "nvidia", "groq", "openrouter"].forEach(function (k) {
+  ["ahari", "freemodel", "cloudflare", "gonka", "nvidia", "groq", "openrouter"].forEach(function (k) {
     if (!groups[k]) return;
     var h = document.createElement("h3"); h.textContent = (names[k] || k) + " · " + groups[k].length; host.appendChild(h);
     var t = document.createElement("table");

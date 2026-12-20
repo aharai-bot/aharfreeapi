@@ -13,7 +13,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Str
 from pydantic import BaseModel, Field
 
 from . import agent, cloudflare, images, providers, tools
-from .providers import cf_keyring, gonka_keyring, groq_keyring, keyring, nvidia_keyring
+from .providers import cf_keyring, freemodel_keyring, gonka_keyring, groq_keyring, keyring, nvidia_keyring
 
 app = FastAPI(
     title="AharAPI — Free Universal AI API",
@@ -94,6 +94,7 @@ async def envcheck():
         "has_openrouter_keys": bool(os.environ.get("OPENROUTER_API_KEYS") or os.environ.get("OPENROUTER_API_KEY")),
         "gonka_keys": gonka_keyring.count,
         "nvidia_keys": nvidia_keyring.count,
+        "freemodel_keys": freemodel_keyring.count,
         "cloudflare_accounts": cf_keyring.count,
         "groq_keys": groq_keyring.count,
         "has_groq": groq_keyring.count > 0,
@@ -208,6 +209,9 @@ async def status():
             "nvidia_keys": nvidia_keyring.count,
             "nvidia": nvidia_keyring.status(),
             "nvidia_models": providers.NVIDIA_MODELS,
+            "freemodel_keys": freemodel_keyring.count,
+            "freemodel": freemodel_keyring.status(),
+            "freemodel_models": providers.FREEMODEL_MODELS,
             "cloudflare_accounts": cf_keyring.count,
             "cloudflare": cf_keyring.status(),
             "cloudflare_models": providers.CLOUDFLARE_MODELS,
@@ -233,7 +237,7 @@ async def status():
 
 ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
 _RINGS = {"gonka": gonka_keyring, "nvidia": nvidia_keyring, "groq": groq_keyring, "openrouter": keyring,
-          "cloudflare": cf_keyring}  # cloudflare "key" = account_id:api_token
+          "freemodel": freemodel_keyring, "cloudflare": cf_keyring}  # cloudflare "key" = account_id:api_token
 
 
 class KeyChange(BaseModel):
