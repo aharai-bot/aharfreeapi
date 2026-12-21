@@ -121,16 +121,35 @@ _DOCS_COOKIE_VALUE = __import__("hashlib").sha256(("ahar-docs:" + DOCS_PASSWORD)
 
 _LOGIN_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>AharAPI — locked</title>
+<meta name="color-scheme" content="light dark">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:light dark;--bg:#fff;--fg:#111;--mut:#666;--bd:#d0d0d0;--ac:#111;--ac-fg:#fff;--err:#c0392b}
-@media (prefers-color-scheme:dark){:root{--bg:#0e0e10;--fg:#eee;--mut:#999;--bd:#333;--ac:#eee;--ac-fg:#111;--err:#ff6b5b}}
-body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif}
-form{width:min(340px,90vw);display:grid;gap:12px}h1{font-size:1.2rem;margin:0}p{margin:0;color:var(--mut);font-size:.9rem}
-input,button{font:inherit;padding:10px 12px;border-radius:8px;border:1px solid var(--bd);background:transparent;color:var(--fg)}
-button{background:var(--ac);color:var(--ac-fg);border-color:var(--ac);cursor:pointer}.err{color:var(--err)}
+:root{color-scheme:light dark;--bg:#f2f4f8;--panel:#fff;--fg:#0e1320;--mut:#566075;--bd:#cdd4e1;--ac:#4a3df0;--ac2:#c026d3;--err:#d3343a;--glow:rgba(74,61,240,.18);--glow2:rgba(192,38,211,.13);--sh:0 1px 2px rgba(14,19,32,.05),0 24px 60px -20px rgba(14,19,32,.25)}
+@media (prefers-color-scheme:dark){:root{--bg:#080b12;--panel:#0f131d;--fg:#e8ecf5;--mut:#8d98b0;--bd:#2b3450;--ac:#8f84ff;--ac2:#e879f9;--err:#ff6b70;--glow:rgba(143,132,255,.2);--glow2:rgba(232,121,249,.1);--sh:0 1px 2px rgba(0,0,0,.4),0 24px 60px -20px rgba(0,0,0,.8)}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;color:var(--fg);font:16px/1.6 "Instrument Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased;
+background:radial-gradient(700px 420px at 12% 8%,var(--glow),transparent 70%),radial-gradient(620px 420px at 92% 96%,var(--glow2),transparent 70%),var(--bg)}
+body::before{content:"";position:fixed;inset:0;background-image:radial-gradient(color-mix(in srgb,var(--fg) 13%,transparent) 1px,transparent 1.4px);background-size:24px 24px;-webkit-mask-image:radial-gradient(ellipse at center,#000 0%,transparent 72%);mask-image:radial-gradient(ellipse at center,#000 0%,transparent 72%);opacity:.5;pointer-events:none}
+form{position:relative;width:min(400px,100%);display:grid;gap:14px;padding:34px 30px 30px;border-radius:24px;background:var(--panel);border:1px solid color-mix(in srgb,var(--bd) 70%,transparent);box-shadow:var(--sh)}
+.logo{width:48px;height:48px;border-radius:14px;display:grid;place-items:center;color:#fff;background:linear-gradient(135deg,var(--ac),var(--ac2));box-shadow:0 12px 26px -8px var(--glow),inset 0 1px 0 rgba(255,255,255,.35)}
+.logo svg{width:25px;height:25px}
+h1{margin:6px 0 0;font:800 1.7rem/1.1 "Bricolage Grotesque","Instrument Sans",system-ui,sans-serif;letter-spacing:-.03em}
+p{margin:0;color:var(--mut);font-size:.93rem}
+.err{color:var(--err);background:color-mix(in srgb,var(--err) 10%,transparent);border:1px solid color-mix(in srgb,var(--err) 35%,transparent);padding:9px 13px;border-radius:11px;font-size:.88rem;font-weight:500}
+input,button{font:inherit;padding:13px 15px;border-radius:12px;border:1px solid var(--bd);background:transparent;color:var(--fg);width:100%}
+input{background:color-mix(in srgb,var(--fg) 4%,transparent);transition:border-color .15s,box-shadow .15s}
+input::placeholder{color:var(--mut)}
+input:focus{outline:0;border-color:var(--ac);box-shadow:0 0 0 4px color-mix(in srgb,var(--ac) 20%,transparent)}
+button{border:0;cursor:pointer;font-weight:600;color:#fff;background:linear-gradient(135deg,var(--ac),var(--ac2));box-shadow:0 10px 22px -8px var(--glow);transition:transform .1s,filter .15s}
+button:hover{filter:brightness(1.08)}button:active{transform:scale(.98)}
+button:focus-visible{outline:2px solid var(--ac);outline-offset:3px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style></head><body><form method="post" action="/pwd">
-<h1>⚡ AharAPI docs</h1><p>Enter the password to view this page. The API itself needs no password.</p>
-__ERR__<input type="password" name="password" placeholder="Password" autofocus required>
+<div class="logo"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M13.2 2 4.6 13.4c-.4.5 0 1.2.6 1.2h5.1l-1 7.2c-.1.7.8 1 1.2.5l8.6-11.4c.4-.5 0-1.2-.6-1.2h-5.1l1-7.2c.1-.7-.8-1-1.2-.5Z"/></svg></div>
+<h1>AharAPI docs</h1><p>Enter the password to view this page. The API itself needs no password.</p>
+__ERR__<input type="password" name="password" placeholder="Password" autofocus required autocomplete="current-password">
 <button type="submit">Open</button></form></body></html>"""
 
 
