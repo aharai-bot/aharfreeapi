@@ -1,0 +1,84 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AharAPI playground</title>
+<link rel="preload" href="/static/fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/bricolage-grotesque.woff2" as="font" type="font/woff2" crossorigin>
+<style>@font-face{font-family:"Bricolage Grotesque";src:url(/static/fonts/bricolage-grotesque.woff2) format("woff2");font-weight:200 800;font-display:swap}
+@font-face{font-family:"Instrument Sans";src:url(/static/fonts/instrument-sans.woff2) format("woff2");font-weight:400 700;font-display:swap}
+@font-face{font-family:"JetBrains Mono";src:url(/static/fonts/jetbrains-mono.woff2) format("woff2");font-weight:100 800;font-display:swap}
+</style>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f2f4f8,#080b12);--panel:light-dark(#fff,#0f131d);--text:light-dark(#0e1320,#e8ecf5);--mut:light-dark(#566075,#8d98b0);--line:light-dark(#dde2ec,#222a3d);--ac:light-dark(#4a3df0,#8f84ff);--ok:light-dark(#0b8a66,#3ddba8);--bad:light-dark(#d3343a,#ff6b70)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.6 "Instrument Sans",system-ui,sans-serif;display:grid;grid-template-rows:auto 1fr;height:100dvh}
+header{display:flex;gap:16px;align-items:center;padding:10px 18px;border-bottom:1px solid var(--line)}h1{margin:0 auto 0 0;font:800 1.25rem "Bricolage Grotesque",sans-serif}a{color:var(--ac)}
+.app{display:grid;grid-template-columns:300px 1fr;min-height:0}aside{display:flex;flex-direction:column;gap:8px;padding:12px;border-right:1px solid var(--line);min-height:0}
+#list{overflow:auto}#list h2{font:700 .85rem "Bricolage Grotesque",sans-serif;margin:14px 6px 4px;color:var(--mut)}
+#list button{display:block;width:100%;text-align:left;border:0;background:0;padding:6px 8px;font:500 .78rem "JetBrains Mono",monospace;overflow-wrap:anywhere}#list button[aria-pressed=true]{background:var(--ac);color:var(--panel)}
+main{display:flex;flex-direction:column;min-height:0;min-width:0}#out{flex:1;overflow:auto;padding:22px;display:flex;flex-direction:column;gap:14px}
+.msg{max-width:75ch;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--panel);border:1px solid var(--line);border-radius:4px 16px 16px 16px;padding:12px 16px}.msg.me{align-self:flex-end;border-radius:16px 4px 16px 16px;border-color:var(--ac)}
+.msg small{display:block;color:var(--mut)}.msg img{max-width:100%;border-radius:8px}details{color:var(--mut)}.err{color:var(--bad)}
+form{padding:12px 18px;border-top:1px solid var(--line);display:grid;gap:8px}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+input,select,textarea,button{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 11px}textarea{width:100%;resize:vertical}
+button{cursor:pointer;font-weight:600}.go{background:var(--ac);border-color:var(--ac);color:var(--panel);margin-left:auto}:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+pre{margin:0;white-space:pre-wrap;font:.75rem "JetBrains Mono",monospace}
+.board{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px}.tile{text-align:left;font:500 .74rem "JetBrains Mono",monospace;overflow-wrap:anywhere;border-left:5px solid var(--line)}.tile.run{border-left-color:var(--ac)}.tile.ok{border-left-color:var(--ok)}.tile.bad{border-left-color:var(--bad)}
+[hidden]{display:none!important}
+@media(max-width:760px){body{height:auto}.app{display:block}aside{max-height:40dvh;border-right:0}#out{min-height:50dvh}}
+</style></head><body>
+<header><h1>Playground</h1><button id="all" type="button">Test all shown</button><a href="/">Docs</a></header>
+<div class="app"><aside><input id="q" placeholder="Search models" aria-label="Search models">
+<select id="kind" aria-label="Model type"><option value="">All types</option><option value="chat">Chat</option><option value="image">Image generation</option><option value="audio">Audio</option><option value="embed">Embeddings</option><option value="agent">Agent</option></select><div id="list">Loading models…</div></aside>
+<main><div id="out" aria-live="polite"></div>
+<form id="f"><div class="row"><b id="cur"></b></div>
+<div class="row" id="chatOpts"><input id="sys" placeholder="System prompt (optional)" style="flex:1"><label>Temperature <input id="temp" type="number" min="0" max="2" step="0.1" value="0.7" style="width:76px"></label></div>
+<div class="row" id="imgOpts"><select id="ratio" aria-label="Aspect ratio"><option>1:1</option><option>16:9</option><option>9:16</option><option>4:3</option></select><select id="qual" aria-label="Quality"><option>standard</option><option>draft</option><option>high</option></select></div>
+<textarea id="p" rows="3" placeholder="Type a prompt, then press Enter"></textarea>
+<div class="row"><input id="file" type="file" aria-label="Attach file"><button type="button" id="code">Copy as cURL</button><button type="button" id="clear">Clear</button><button class="go" id="go">Send</button></div></form></main></div>
+<script>
+const $=i=>document.getElementById(i);let models=[],cur,hist=[],ctl;
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+const kindOf=m=>m.image_generation?'image':m.embeddings?'embed':(m.audio_transcription||/whisper/i.test(m.id))?'audio':m.id==='agent'?'agent':'chat';
+const shown=()=>models.filter(m=>(!$('kind').value||m.kind===$('kind').value)&&(m.id+' '+m.owned_by).toLowerCase().includes($('q').value.toLowerCase()));
+function list(){const g={};shown().forEach(m=>(g[m.owned_by]??=[]).push(m));$('list').replaceChildren();
+for(const k in g){$('list').append(el('h2','',k+' ('+g[k].length+')'));g[k].forEach(m=>{const b=el('button','',m.id);b.type='button';b.setAttribute('aria-pressed',m===cur);b.onclick=()=>pick(m);$('list').append(b)})}
+if(!$('list').children.length)$('list').textContent='No models match. Clear the search.'}
+function pick(m){ctl?.abort();cur=m;hist=[];$('out').replaceChildren(el('div','msg',m.description||m.id));$('cur').textContent=m.id;
+$('chatOpts').hidden=m.kind!=='chat';$('imgOpts').hidden=m.kind!=='image';$('file').hidden=!['chat','audio'].includes(m.kind);$('file').accept=m.kind==='audio'?'audio/*':'image/*';$('file').value='';$('p').hidden=m.kind==='audio';history.replaceState(0,'','#model='+encodeURIComponent(m.id));list()}
+function request(m,text,msgs){const j=(url,body)=>({url,body,opt:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}});
+if(m.kind==='image')return j('/v1/images/generations',{model:m.id,prompt:text,aspect_ratio:$('ratio').value,quality:$('qual').value});
+if(m.kind==='embed')return j('/v1/embeddings',{model:m.id,input:text});
+if(m.kind==='agent')return j('/v1/agent/run',{messages:msgs,stream:false});
+return j('/v1/chat/completions',{model:m.id,messages:msgs,stream:true,temperature:+$('temp').value})}
+async function check(r){if(r.ok)return r;const t=await r.text();throw Error('HTTP '+r.status+': '+t.slice(0,300))}
+async function stream(r,on){const rd=r.body.getReader(),d=new TextDecoder();let buf='';for(;;){const{done,value}=await rd.read();if(done)return;buf+=d.decode(value,{stream:true});const ls=buf.split('\n');buf=ls.pop();
+for(const l of ls){if(!l.startsWith('data:'))continue;const s=l.slice(5).trim();if(s==='[DONE]')return;const o=JSON.parse(s);if(o.error)throw Error(o.error.message);on(o)}}}
+async function run(m,text,msgs,file,signal,on){
+if(m.kind==='audio'){const fd=new FormData();fd.append('file',file);fd.append('model',m.id.replace(/^groq\//,''));const r=await check(await fetch('/v1/audio/transcriptions',{method:'POST',body:fd,signal}));return{text:(await r.json()).text}}
+const q=request(m,text,msgs),r=await check(await fetch(q.url,{...q.opt,signal}));
+if(m.kind==='chat'){const a={text:'',think:'',by:''};await stream(r,o=>{const d=o.choices?.[0]?.delta||{};a.text+=d.content||'';a.think+=d.reasoning_content||'';a.by=o.model||a.by;on?.(a)});if(!a.text&&!a.think)throw Error('The model returned an empty reply. Try again or pick another model.');return a}
+const j=await r.json();if(m.kind==='image')return{img:j.data.map(x=>x.url),by:j.model,text:j.note||''};
+if(m.kind==='embed'){const v=j.data[0].embedding;return{text:v.length+' dimensions\n['+v.slice(0,8).map(n=>n.toFixed(4)).join(', ')+', …]'}}
+return{text:j.content+(j.executed_tools.length?'\n\nTools used: '+j.executed_tools.map(t=>t.name).join(', '):'')}}
+const read=f=>new Promise((y,n)=>{const r=new FileReader();r.onload=()=>y(r.result);r.onerror=n;r.readAsDataURL(f)});
+$('f').onsubmit=async e=>{e.preventDefault();if(ctl){ctl.abort();return}const m=cur,text=$('p').value.trim(),file=$('file').files[0];if(!m||(m.kind==='audio'?!file:!text))return;
+const c=ctl=new AbortController(),t0=performance.now();$('go').textContent='Stop';const me=el('div','msg me',m.kind==='audio'?file.name:text),box=el('div','msg','Waiting for '+m.id+'…');$('out').append(me,box);$('p').value='';
+const paint=a=>{box.replaceChildren();if(a.think){const d=el('details');d.append(el('summary','','Reasoning'),document.createTextNode(a.think));box.append(d)}box.append(document.createTextNode(a.text||''));a.img?.forEach(u=>{const l=el('a'),i=el('img');l.href=i.src=u;l.target='_blank';i.alt=text;l.append(i);box.append(l)});$('out').scrollTop=1e9};
+try{let content=text;if(m.kind==='chat'&&file)content=[{type:'text',text},{type:'image_url',image_url:{url:await read(file)}}];
+const turn={role:'user',content},sys=m.kind==='chat'&&$('sys').value;const a=await run(m,text,[...(sys?[{role:'system',content:sys}]:[]),...hist,turn],file,c.signal,paint);
+paint(a);hist.push(turn,{role:'assistant',content:a.text});box.append(el('small','',((performance.now()-t0)/1000).toFixed(1)+' s'+(a.by?', answered by '+a.by:'')));$('file').value=''}
+catch(x){box.append(el('div','err',x.name==='AbortError'?'Stopped.':x.message))}if(ctl===c){ctl=null;$('go').textContent='Send'}};
+$('p').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(!ctl)$('f').requestSubmit()}};
+function tone(){const n=8000,b=new DataView(new ArrayBuffer(44+n*2)),s=(o,t)=>[...t].forEach((c,i)=>b.setUint8(o+i,c.charCodeAt(0)));s(0,'RIFF');b.setUint32(4,36+n*2,true);s(8,'WAVEfmt ');[[16,16,4],[20,1,2],[22,1,2],[24,n,4],[28,n*2,4],[32,2,2],[34,16,2],[40,n*2,4]].forEach(([o,v,l])=>l===4?b.setUint32(o,v,true):b.setUint16(o,v,true));s(36,'data');for(let i=0;i<n;i++)b.setInt16(44+i*2,Math.sin(i/3)*8000,true);return new File([b],'tone.wav',{type:'audio/wav'})}
+let testing=false;
+$('all').onclick=async()=>{if(testing){testing=false;return}const set=shown().filter(m=>m.kind!=='agent');
+if(!confirm('Send one small request to each of '+set.length+' models? This uses your provider quota, including image generation.'))return;
+ctl?.abort();testing=true;$('all').textContent='Stop testing';const sum=el('b'),board=el('div','board');$('out').replaceChildren(sum,board);let ok=0,n=0;
+for(const m of set){if(!testing||!board.isConnected)break;const t=el('button','tile run',m.id);t.type='button';board.append(t);const t0=performance.now();
+try{await run(m,m.kind==='image'?'a red circle':'Reply with: OK',[{role:'user',content:'Reply with: OK'}],tone(),AbortSignal.timeout(60000));ok++;t.className='tile ok';t.append(el('br'),'works, '+((performance.now()-t0)/1000).toFixed(1)+' s')}
+catch(x){t.className='tile bad';t.title=x.message;t.append(el('br'),'failed: '+x.message.slice(0,80))}
+t.onclick=()=>{testing=false;pick(m)};sum.textContent=ok+' of '+(++n)+' working ('+set.length+' selected)';await new Promise(r=>setTimeout(r,600))}
+testing=false;$('all').textContent='Test all shown'};
+$('code').onclick=async()=>{if(!cur)return;const t=$('p').value||'Hello!',o=location.origin;const q=cur.kind==='audio'?null:request(cur,t,[{role:'user',content:t}]);
+const c=q?`curl ${o}${q.url} -H "Content-Type: application/json" -d '${JSON.stringify(q.body).replace(/'/g,"'\\''")}'`:`curl ${o}/v1/audio/transcriptions -F file=@audio.m4a -F model=${cur.id.replace(/^groq\//,'')}`;
+const p=el('pre','msg',c);$('out').append(p);try{await navigator.clipboard.writeText(c);$('code').textContent='Copied';setTimeout(()=>$('code').textContent='Copy as cURL',1500)}catch{}};
+$('clear').onclick=()=>cur&&pick(cur);$('q').oninput=$('kind').onchange=list;
+fetch('/v1/models').then(check).then(r=>r.json()).then(j=>{models=[...j.data,{id:'agent',owned_by:'ahari',description:'Agent with a terminal sandbox. Replies can take a while.'}].map(m=>({...m,kind:kindOf(m)}));const h=decodeURIComponent(location.hash.slice(7));pick(models.find(m=>m.id===h)||models[0])}).catch(e=>$('list').textContent='Could not load models. Reload the page. '+e.message);
+</script></body></html>

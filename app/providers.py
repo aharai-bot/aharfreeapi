@@ -61,8 +61,15 @@ NVIDIA_MODELS = [
     m.strip()
     for m in os.environ.get(
         "NVIDIA_MODELS",
+        # build.nvidia.com "Free Endpoint" chat models (checked 2026-12-24).
+        # General chat / reasoning / agentic
         "nvidia/nemotron-3.5-bolt-e4b,nvidia/nemotron-3.5-lightning-30b-a3b,minimaxai/minimax-m3.1-flash,"
-        "nvidia/nemotron-3.5-super-vl-120b-a12b,z-ai/glm-5.3-flash,nvidia/nemotron-3-ultra-550b-a55b",
+        "nvidia/nemotron-3.5-super-vl-120b-a12b,z-ai/glm-5.3-flash,nvidia/nemotron-3-ultra-550b-a55b,"
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning,moonshotai/kimi-k3.1-pro,stepfun-ai/step-5-preview,"
+        "thinkingmachines/inkling-2-small,thinkingmachines/inkling-2-mini,poolside/laguna-xs-2.1,"
+        # Specialised: quantum-calibration vision, safety classification, translation
+        "nvidia/ising-calibration-1.5-31b,nvidia/llama-3.1-nemotron-safety-guard-8b-v3,"
+        "nvidia/riva-translate-4b-instruct-v2",
     ).split(",")
     if m.strip()
 ]

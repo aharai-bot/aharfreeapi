@@ -1,3 +1,4 @@
+import gzip
 import json
 import os
 import time
@@ -9,11 +10,21 @@ load_dotenv()
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import agent, cloudflare, images, providers, tools
 from .providers import cf_keyring, freemodel_keyring, gonka_keyring, groq_keyring, keyring, nvidia_keyring
+
+class CachedStatic(StaticFiles):
+    async def get_response(self, path, scope):
+        if not (path == "fonts.css" or path.endswith(".woff2")):
+            raise HTTPException(status_code=404)
+        resp = await super().get_response(path, scope)
+        resp.headers["Cache-Control"] = "public, max-age=604800"
+        return resp
+
 
 app = FastAPI(
     title="AharAPI — Free Universal AI API",
@@ -54,7 +65,7 @@ def _check_rate(request: Request):
 
 @app.middleware("http")
 async def rate_limit_middleware(request: Request, call_next):
-    if request.url.path not in ("/health", "/"):
+    if request.url.path not in ("/health", "/") and not request.url.path.startswith("/static/"):
         try:
             _check_rate(request)
         except HTTPException as exc:
@@ -122,9 +133,7 @@ _DOCS_COOKIE_VALUE = __import__("hashlib").sha256(("ahar-docs:" + DOCS_PASSWORD)
 _LOGIN_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>AharAPI — locked</title>
 <meta name="color-scheme" content="light dark">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/fonts.css">
 <style>
 :root{color-scheme:light dark;--bg:#f2f4f8;--panel:#fff;--fg:#0e1320;--mut:#566075;--bd:#cdd4e1;--ac:#4a3df0;--ac2:#c026d3;--err:#d3343a;--glow:rgba(74,61,240,.18);--glow2:rgba(192,38,211,.13);--sh:0 1px 2px rgba(14,19,32,.05),0 24px 60px -20px rgba(14,19,32,.25)}
 @media (prefers-color-scheme:dark){:root{--bg:#080b12;--panel:#0f131d;--fg:#e8ecf5;--mut:#8d98b0;--bd:#2b3450;--ac:#8f84ff;--ac2:#e879f9;--err:#ff6b70;--glow:rgba(143,132,255,.2);--glow2:rgba(232,121,249,.1);--sh:0 1px 2px rgba(0,0,0,.4),0 24px 60px -20px rgba(0,0,0,.8)}}
@@ -176,13 +185,32 @@ def _password_ok(candidate: str) -> bool:
     return hmac.compare_digest((candidate or "").encode(), DOCS_PASSWORD.encode())
 
 
-@app.get("/", response_class=HTMLResponse)
-async def index(request: Request):
+_STATIC = os.path.join(os.path.dirname(__file__), "static")
+
+
+def _page(request: Request, name: str):
     if not _docs_unlocked(request):
         return HTMLResponse(_LOGIN_HTML.replace("__ERR__", ""), status_code=401)
-    with open(_DOCS_PATH, encoding="utf-8") as f:
-        html = f.read()
-    return HTMLResponse(html.replace("__BASE__", _public_base(request)))
+    with open(os.path.join(_STATIC, name), encoding="utf-8") as f:
+        body = f.read().replace("__BASE__", _public_base(request)).encode()
+    headers = {"Vary": "Accept-Encoding", "Cache-Control": "private, no-cache"}
+    if "gzip" in request.headers.get("accept-encoding", ""):
+        body = gzip.compress(body, 6)
+        headers["Content-Encoding"] = "gzip"
+    return HTMLResponse(body, headers=headers)
+
+
+@app.get("/", response_class=HTMLResponse)
+async def index(request: Request):
+    return _page(request, "docs.html")
+
+
+@app.get("/playground", response_class=HTMLResponse)
+async def playground(request: Request):
+    return _page(request, "playground.html")
+
+
+app.mount("/static", CachedStatic(directory=os.path.join(os.path.dirname(__file__), "static", "fonts").rsplit(os.sep, 1)[0]), name="static")
 
 
 @app.get("/pwd")
