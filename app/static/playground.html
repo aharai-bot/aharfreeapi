@@ -6,22 +6,42 @@
 @font-face{font-family:"JetBrains Mono";src:url(/static/fonts/jetbrains-mono.woff2) format("woff2");font-weight:100 800;font-display:swap}
 </style>
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#f2f4f8,#080b12);--panel:light-dark(#fff,#0f131d);--text:light-dark(#0e1320,#e8ecf5);--mut:light-dark(#566075,#8d98b0);--line:light-dark(#dde2ec,#222a3d);--ac:light-dark(#4a3df0,#8f84ff);--ok:light-dark(#0b8a66,#3ddba8);--bad:light-dark(#d3343a,#ff6b70)}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.6 "Instrument Sans",system-ui,sans-serif;display:grid;grid-template-rows:auto 1fr;height:100dvh}
-header{display:flex;gap:16px;align-items:center;padding:10px 18px;border-bottom:1px solid var(--line)}h1{margin:0 auto 0 0;font:800 1.25rem "Bricolage Grotesque",sans-serif}a{color:var(--ac)}
-.app{display:grid;grid-template-columns:300px 1fr;min-height:0}aside{display:flex;flex-direction:column;gap:8px;padding:12px;border-right:1px solid var(--line);min-height:0}
-#list{overflow:auto}#list h2{font:700 .85rem "Bricolage Grotesque",sans-serif;margin:14px 6px 4px;color:var(--mut)}
-#list button{display:block;width:100%;text-align:left;border:0;background:0;padding:6px 8px;font:500 .78rem "JetBrains Mono",monospace;overflow-wrap:anywhere}#list button[aria-pressed=true]{background:var(--ac);color:var(--panel)}
-main{display:flex;flex-direction:column;min-height:0;min-width:0}#out{flex:1;overflow:auto;padding:22px;display:flex;flex-direction:column;gap:14px}
-.msg{max-width:75ch;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--panel);border:1px solid var(--line);border-radius:4px 16px 16px 16px;padding:12px 16px}.msg.me{align-self:flex-end;border-radius:16px 4px 16px 16px;border-color:var(--ac)}
-.msg small{display:block;color:var(--mut)}.msg img{max-width:100%;border-radius:8px}details{color:var(--mut)}.err{color:var(--bad)}
-form{padding:12px 18px;border-top:1px solid var(--line);display:grid;gap:8px}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-input,select,textarea,button{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 11px}textarea{width:100%;resize:vertical}
-button{cursor:pointer;font-weight:600}.go{background:var(--ac);border-color:var(--ac);color:var(--panel);margin-left:auto}:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+:root{color-scheme:light dark;--bg:light-dark(#eef0f7,#0a0c16);--side:light-dark(#f8f9fd,#0e111f);--panel:light-dark(#fff,#151a2d);--text:light-dark(#151a30,#e9ebf8);--mut:light-dark(#5b6382,#929ab8);--line:light-dark(#dce0ee,#242b45);--ac:light-dark(#5140e8,#978cff);--on:light-dark(#fff,#0c0a22);--ok:light-dark(#0b8a66,#3ddba8);--bad:light-dark(#d3343a,#ff7378)}
+*{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.6 "Instrument Sans",system-ui,sans-serif;display:grid;grid-template-rows:auto minmax(0,1fr);height:100dvh}
+header{display:flex;gap:12px;align-items:center;padding:12px 20px;background:var(--side);border-bottom:1px solid var(--line)}
+h1{margin:0 auto 0 0;font:800 1.35rem "Bricolage Grotesque",sans-serif;letter-spacing:-.01em}
+header a{color:var(--mut);text-decoration:none;font-weight:600;padding:6px 8px}header a:hover{color:var(--text)}
+.app{display:grid;grid-template-columns:320px minmax(0,1fr);min-height:0}
+aside{display:flex;flex-direction:column;gap:8px;padding:14px 10px 0 14px;background:var(--side);border-right:1px solid var(--line);min-height:0}
+input,select,textarea,button{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+button{cursor:pointer;font-weight:600;transition:background .12s,border-color .12s}button:hover{border-color:var(--ac)}
+:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+[data-p]{--p:#8b93b0}[data-p=ahari]{--p:#978cff}[data-p=groq]{--p:#f4713d}[data-p=nvidia]{--p:#76b900}[data-p=cloudflare]{--p:#f6a11b}[data-p=freemodel]{--p:#e45fb0}[data-p=gonka]{--p:#21b8c5}[data-p=openrouter]{--p:#4f8cff}
+#list{overflow:auto;padding:0 4px 20px 0}
+#list h2{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:9px;margin:8px 0 2px;padding:8px 8px 6px;background:var(--side);font:700 .95rem "Bricolage Grotesque",sans-serif}
+#list h2::before{content:"";width:10px;height:10px;border-radius:3px;background:var(--p)}
+#list button{display:block;width:100%;text-align:left;border:0;border-left:2px solid color-mix(in srgb,var(--p) 30%,transparent);border-radius:0 8px 8px 0;margin-left:12px;width:calc(100% - 12px);background:none;padding:6px 10px;font:600 .8rem/1.45 "JetBrains Mono",monospace;overflow-wrap:anywhere}
+#list button span{display:block;font-weight:400;font-size:.7rem;color:var(--mut)}
+#list button:hover{background:var(--panel);border-left-color:var(--p)}
+#list button[aria-pressed=true]{background:color-mix(in srgb,var(--p) 18%,var(--panel));border-left-color:var(--p)}
+main{display:flex;flex-direction:column;min-height:0;min-width:0}
+#out{flex:1;overflow:auto;padding:28px max(20px,calc(50% - 430px));display:flex;flex-direction:column;gap:16px}
+.msg{align-self:flex-start;max-width:75ch;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--panel);border:1px solid var(--line);border-radius:4px 18px 18px 18px;padding:13px 18px}
+.msg.me{align-self:flex-end;background:var(--ac);border-color:var(--ac);color:var(--on);border-radius:18px 4px 18px 18px}
+.msg small{display:block;margin-top:8px;color:var(--mut);font-size:.78rem}.msg img{max-width:100%;border-radius:10px}details{color:var(--mut)}.err{color:var(--bad)}
+form{width:min(900px,calc(100% - 28px));margin:0 auto 16px;display:grid;gap:8px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}#cur{font:600 .8rem "JetBrains Mono",monospace;color:var(--mut);overflow-wrap:anywhere}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:8px}.box:focus-within{border-color:var(--ac);box-shadow:0 0 0 3px color-mix(in srgb,var(--ac) 22%,transparent)}
+textarea{display:block;width:100%;resize:vertical;border:0;background:none;outline:0}
+#file{flex:1;min-width:0;border:0;background:none;color:var(--mut);font-size:.82rem}
+#file::file-selector-button{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:5px 10px;margin-right:8px;cursor:pointer}
+.go{background:var(--ac);border-color:var(--ac);color:var(--on);margin-left:auto;padding:8px 24px}
 pre{margin:0;white-space:pre-wrap;font:.75rem "JetBrains Mono",monospace}
-.board{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px}.tile{text-align:left;font:500 .74rem "JetBrains Mono",monospace;overflow-wrap:anywhere;border-left:5px solid var(--line)}.tile.run{border-left-color:var(--ac)}.tile.ok{border-left-color:var(--ok)}.tile.bad{border-left-color:var(--bad)}
+.board{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}.tile{text-align:left;font:500 .74rem "JetBrains Mono",monospace;overflow-wrap:anywhere;border-top:3px solid var(--line)}.tile.run{border-top-color:var(--ac)}.tile.ok{border-top-color:var(--ok)}.tile.bad{border-top-color:var(--bad)}
 [hidden]{display:none!important}
-@media(max-width:760px){body{height:auto}.app{display:block}aside{max-height:40dvh;border-right:0}#out{min-height:50dvh}}
+@media(max-width:760px){body{height:auto;display:block}.app{display:block}aside{max-height:42dvh;border-right:0;border-bottom:1px solid var(--line)}#out{min-height:45dvh;padding:18px 14px}input,select,textarea{font-size:16px}}
+@media(prefers-reduced-motion:reduce){button{transition:none}}
 </style></head><body>
 <header><h1>Playground</h1><button id="all" type="button">Test all shown</button><a href="/">Docs</a></header>
 <div class="app"><aside><input id="q" placeholder="Search models" aria-label="Search models">
@@ -30,15 +50,15 @@ pre{margin:0;white-space:pre-wrap;font:.75rem "JetBrains Mono",monospace}
 <form id="f"><div class="row"><b id="cur"></b></div>
 <div class="row" id="chatOpts"><input id="sys" placeholder="System prompt (optional)" style="flex:1"><label>Temperature <input id="temp" type="number" min="0" max="2" step="0.1" value="0.7" style="width:76px"></label></div>
 <div class="row" id="imgOpts"><select id="ratio" aria-label="Aspect ratio"><option>1:1</option><option>16:9</option><option>9:16</option><option>4:3</option></select><select id="qual" aria-label="Quality"><option>standard</option><option>draft</option><option>high</option></select></div>
-<textarea id="p" rows="3" placeholder="Type a prompt, then press Enter"></textarea>
-<div class="row"><input id="file" type="file" aria-label="Attach file"><button type="button" id="code">Copy as cURL</button><button type="button" id="clear">Clear</button><button class="go" id="go">Send</button></div></form></main></div>
+<div class="box"><textarea id="p" rows="3" placeholder="Type a prompt, then press Enter"></textarea>
+<div class="row"><input id="file" type="file" aria-label="Attach file"><button type="button" id="code">Copy as cURL</button><button type="button" id="clear">Clear</button><button class="go" id="go">Send</button></div></div></form></main></div>
 <script>
 const $=i=>document.getElementById(i);let models=[],cur,hist=[],ctl;
 const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
 const kindOf=m=>m.image_generation?'image':m.embeddings?'embed':(m.audio_transcription||/whisper/i.test(m.id))?'audio':m.id==='agent'?'agent':'chat';
 const shown=()=>models.filter(m=>(!$('kind').value||m.kind===$('kind').value)&&(m.id+' '+m.owned_by).toLowerCase().includes($('q').value.toLowerCase()));
 function list(){const g={};shown().forEach(m=>(g[m.owned_by]??=[]).push(m));$('list').replaceChildren();
-for(const k in g){$('list').append(el('h2','',k+' ('+g[k].length+')'));g[k].forEach(m=>{const b=el('button','',m.id);b.type='button';b.setAttribute('aria-pressed',m===cur);b.onclick=()=>pick(m);$('list').append(b)})}
+for(const k in g){const h=el('h2','',k+' ('+g[k].length+')');h.dataset.p=k;$('list').append(h);g[k].forEach(m=>{const b=el('button'),x=m.id.lastIndexOf('/')+1;b.dataset.p=k;if(x)b.append(el('span','',m.id.slice(0,x)));b.append(m.id.slice(x));b.type='button';b.setAttribute('aria-pressed',m===cur);b.onclick=()=>pick(m);$('list').append(b)})}
 if(!$('list').children.length)$('list').textContent='No models match. Clear the search.'}
 function pick(m){ctl?.abort();cur=m;hist=[];$('out').replaceChildren(el('div','msg',m.description||m.id));$('cur').textContent=m.id;
 $('chatOpts').hidden=m.kind!=='chat';$('imgOpts').hidden=m.kind!=='image';$('file').hidden=!['chat','audio'].includes(m.kind);$('file').accept=m.kind==='audio'?'audio/*':'image/*';$('file').value='';$('p').hidden=m.kind==='audio';history.replaceState(0,'','#model='+encodeURIComponent(m.id));list()}

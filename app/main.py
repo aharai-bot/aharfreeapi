@@ -538,16 +538,17 @@ class EmbeddingRequest(BaseModel):
 
 @app.post("/v1/embeddings")
 async def embeddings(req: EmbeddingRequest):
-    model_id = cloudflare.resolve_embedding_model(req.model)
+    nvidia = req.model in providers.NVIDIA_EMBEDDING_MODELS
+    model_id = req.model if nvidia else cloudflare.resolve_embedding_model(req.model)
     if not model_id:
         return JSONResponse(status_code=400, content={"error": {
-            "message": f"Unknown embedding model '{req.model}'. Use one of: {', '.join(providers.CLOUDFLARE_EMBEDDING_MODELS)}.",
+            "message": f"Unknown embedding model '{req.model}'. Use one of: {', '.join(providers.CLOUDFLARE_EMBEDDING_MODELS + providers.NVIDIA_EMBEDDING_MODELS)}.",
             "type": "invalid_request_error"}})
     texts = [req.input] if isinstance(req.input, str) else list(req.input)
     if not texts:
         raise HTTPException(status_code=400, detail="input must not be empty")
     try:
-        vectors = await cloudflare.embed(model_id, texts)
+        vectors = await (providers.nvidia_embed if nvidia else cloudflare.embed)(model_id, texts)
     except providers.ProviderError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
     return {

@@ -67,12 +67,14 @@ NVIDIA_MODELS = [
         "nvidia/nemotron-3.5-super-vl-120b-a12b,z-ai/glm-5.3-flash,nvidia/nemotron-3-ultra-550b-a55b,"
         "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning,moonshotai/kimi-k3.1-pro,stepfun-ai/step-5-preview,"
         "thinkingmachines/inkling-2-small,thinkingmachines/inkling-2-mini,poolside/laguna-xs-2.1,"
+        "mistralai/mistral-large-4-1t-a52b,meta/muse-glimmer-30b,"
         # Specialised: quantum-calibration vision, safety classification, translation
         "nvidia/ising-calibration-1.5-31b,nvidia/llama-3.1-nemotron-safety-guard-8b-v3,"
         "nvidia/riva-translate-4b-instruct-v2",
     ).split(",")
     if m.strip()
 ]
+NVIDIA_EMBEDDING_MODELS = ["nvidia/nemotron-3.5-embed-1b", "nvidia/nemotron-3.5-embed-8b"]
 # Optional ("low" | "medium" | "high"); retried automatically without it if a model rejects it.
 NVIDIA_REASONING_EFFORT = os.environ.get("NVIDIA_REASONING_EFFORT", "")
 # NVIDIA_API_KEYS=key1,key2 (or NVIDIA_API_KEY, or NVIDIA_API_KEY_1, NVIDIA_API_KEY_2, ...)
@@ -435,6 +437,9 @@ async def available_models():
     for m in NVIDIA_MODELS:
         data.append({"id": m, "object": "model", "owned_by": "nvidia",
                      "description": "NVIDIA NIM model (also usable as nim/" + m.split("/")[-1] + ")"})
+    for m in NVIDIA_EMBEDDING_MODELS:
+        data.append({"id": m, "object": "model", "owned_by": "nvidia", "embeddings": True,
+                     "description": "Text embeddings via POST /v1/embeddings"})
     for m in CLOUDFLARE_MODELS:
         data.append({"id": m, "object": "model", "owned_by": "cloudflare",
                      "description": "Cloudflare Workers AI chat model (also usable as cf/" + m.split("/")[-1] + ")"})
@@ -876,3 +881,29 @@ async def collect_completion(gen):
         message["tool_calls"] = tool_calls
         finish = "tool_calls"
     return {"id": cid, "model": model, "message": message, "finish_reason": finish or "stop", "usage": usage}
+
+
+async def nvidia_embed(model, texts):
+    """Embeddings from NVIDIA NIM, rotating keys. Returns one vector per text."""
+    last = "no NVIDIA keys configured (set NVIDIA_API_KEYS)"
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        for _ in range(nvidia_keyring.count):
+            key = nvidia_keyring.next()
+            body = {"model": model, "input": texts, "input_type": "query", "encoding_format": "float"}
+            try:
+                r = await client.post(f"{NVIDIA_BASE_URL}/embeddings", json=body, headers=_headers(key))
+                if r.status_code in (400, 422):  # model may not accept input_type
+                    body.pop("input_type")
+                    r = await client.post(f"{NVIDIA_BASE_URL}/embeddings", json=body, headers=_headers(key))
+            except httpx.HTTPError as exc:
+                nvidia_keyring.mark_failure(key)
+                last = f"network error: {exc}"
+                continue
+            if r.status_code == 200:
+                nvidia_keyring.mark_success(key)
+                return [d["embedding"] for d in r.json()["data"]]
+            last = f"HTTP {r.status_code}: {r.text[:300]}"
+            if r.status_code not in (401, 402, 403, 408, 429) and r.status_code < 500:
+                break
+            nvidia_keyring.mark_failure(key, hard=r.status_code in (401, 402, 403))
+    raise ProviderError(f"NVIDIA embeddings failed: {last}")
