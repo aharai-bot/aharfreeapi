@@ -42,6 +42,22 @@ pre{margin:0;white-space:pre-wrap;font:.75rem "JetBrains Mono",monospace}
 [hidden]{display:none!important}
 @media(max-width:760px){body{height:auto;display:block}.app{display:block}aside{max-height:42dvh;border-right:0;border-bottom:1px solid var(--line)}#out{min-height:45dvh;padding:18px 14px}input,select,textarea{font-size:16px}}
 @media(prefers-reduced-motion:reduce){button{transition:none}}
+</style><style>
+body{--p:#978cff;background:radial-gradient(900px 500px at 75% -10%,color-mix(in srgb,var(--p) 20%,transparent),transparent 70%),var(--bg)}
+header,aside{background:color-mix(in srgb,var(--side) 82%,transparent)}#list h2{background:var(--side)}
+h1{display:flex;align-items:center;gap:11px}h1::before{content:"";width:28px;height:28px;border-radius:9px 9px 9px 2px;background:linear-gradient(135deg,var(--ac),var(--p));box-shadow:0 4px 18px color-mix(in srgb,var(--p) 55%,transparent)}
+#q,#kind,#sys,#temp{background:color-mix(in srgb,var(--panel) 70%,transparent)}#q{border-radius:999px;padding-inline:16px}
+#list h2 small{margin-left:auto;font:600 .72rem "Instrument Sans",sans-serif;color:var(--mut);background:var(--panel);border:1px solid var(--line);border-radius:99px;padding:0 9px}
+#list button[aria-pressed=true]{box-shadow:0 4px 16px color-mix(in srgb,var(--p) 25%,transparent)}
+.hero{margin:auto;width:100%;max-width:680px;text-align:center;padding:12px 0}
+.orb{width:68px;height:68px;margin:0 auto 18px;border-radius:24px 24px 24px 6px;display:grid;place-items:center;font:800 2rem "Bricolage Grotesque",sans-serif;color:#0c0a22;background:linear-gradient(140deg,#fff,var(--p) 75%);box-shadow:0 14px 46px color-mix(in srgb,var(--p) 50%,transparent)}
+.hero h2{margin:0;font:800 clamp(1.5rem,3.4vw,2.3rem)/1.15 "Bricolage Grotesque",sans-serif;overflow-wrap:anywhere}
+.hero p{margin:12px auto 22px;max-width:56ch;color:var(--mut)}
+.chips{display:flex;flex-wrap:wrap;justify-content:center;gap:10px}.chips button{border-radius:999px;font-weight:500;padding:8px 16px}.chips button:hover{background:color-mix(in srgb,var(--p) 16%,var(--panel));border-color:var(--p)}
+.msg{box-shadow:0 8px 26px #00000018}.msg:not(.me){border-left:3px solid var(--p)}.msg.me{background:linear-gradient(135deg,var(--ac),color-mix(in srgb,var(--ac) 70%,var(--p)))}
+.box{border-radius:22px;box-shadow:0 14px 40px #00000024}.box:focus-within{border-color:var(--p);box-shadow:0 0 0 3px color-mix(in srgb,var(--p) 24%,transparent),0 14px 40px #00000024}
+.go{border:0;border-radius:999px;padding:9px 28px;background:linear-gradient(135deg,var(--ac),color-mix(in srgb,var(--ac) 55%,var(--p)))}.go:hover{filter:brightness(1.1)}
+#all,#code,#clear{border-radius:999px;background:transparent;font-size:.86rem}
 </style></head><body>
 <header><h1>Playground</h1><button id="all" type="button">Test all shown</button><a href="/">Docs</a></header>
 <div class="app"><aside><input id="q" placeholder="Search models" aria-label="Search models">
@@ -58,9 +74,12 @@ const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=nu
 const kindOf=m=>m.image_generation?'image':m.embeddings?'embed':(m.audio_transcription||/whisper/i.test(m.id))?'audio':m.id==='agent'?'agent':'chat';
 const shown=()=>models.filter(m=>(!$('kind').value||m.kind===$('kind').value)&&(m.id+' '+m.owned_by).toLowerCase().includes($('q').value.toLowerCase()));
 function list(){const g={};shown().forEach(m=>(g[m.owned_by]??=[]).push(m));$('list').replaceChildren();
-for(const k in g){const h=el('h2','',k+' ('+g[k].length+')');h.dataset.p=k;$('list').append(h);g[k].forEach(m=>{const b=el('button'),x=m.id.lastIndexOf('/')+1;b.dataset.p=k;if(x)b.append(el('span','',m.id.slice(0,x)));b.append(m.id.slice(x));b.type='button';b.setAttribute('aria-pressed',m===cur);b.onclick=()=>pick(m);$('list').append(b)})}
+for(const k in g){const h=el('h2','',k);h.append(el('small','',g[k].length));h.dataset.p=k;$('list').append(h);g[k].forEach(m=>{const b=el('button'),x=m.id.lastIndexOf('/')+1;b.dataset.p=k;if(x)b.append(el('span','',m.id.slice(0,x)));b.append(m.id.slice(x));b.type='button';b.setAttribute('aria-pressed',m===cur);b.onclick=()=>pick(m);$('list').append(b)})}
 if(!$('list').children.length)$('list').textContent='No models match. Clear the search.'}
-function pick(m){ctl?.abort();cur=m;hist=[];$('out').replaceChildren(el('div','msg',m.description||m.id));$('cur').textContent=m.id;
+const IDEAS={chat:['Explain how an API works in simple words','Write a Python function that reverses a string','Give me five names for a Telegram bot'],agent:['List the files in the sandbox','Write and run a script that prints 10 primes'],image:['A cozy cabin in snowy mountains at night','A robot reading a book, watercolor'],embed:['The quick brown fox jumps over the lazy dog']};
+function hero(m){const h=el('div','hero'),c=el('div','chips'),n=m.id.split('/').pop();(IDEAS[m.kind]||[]).forEach(t=>{const b=el('button','',t);b.type='button';b.onclick=()=>{$('p').value=t;$('p').focus()};c.append(b)});
+h.append(el('div','orb',n[0].toUpperCase()),el('h2','',n),el('p','',m.description||m.id),c);return h}
+function pick(m){ctl?.abort();cur=m;hist=[];$('out').replaceChildren(hero(m));document.body.dataset.p=m.owned_by;$('cur').textContent=m.id;
 $('chatOpts').hidden=m.kind!=='chat';$('imgOpts').hidden=m.kind!=='image';$('file').hidden=!['chat','audio'].includes(m.kind);$('file').accept=m.kind==='audio'?'audio/*':'image/*';$('file').value='';$('p').hidden=m.kind==='audio';history.replaceState(0,'','#model='+encodeURIComponent(m.id));list()}
 function request(m,text,msgs){const j=(url,body)=>({url,body,opt:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}});
 if(m.kind==='image')return j('/v1/images/generations',{model:m.id,prompt:text,aspect_ratio:$('ratio').value,quality:$('qual').value});
